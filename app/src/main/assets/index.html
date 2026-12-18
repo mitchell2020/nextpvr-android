@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f1115" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>NextPVR Guide</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #181c23;
+      --surface-2: #222731;
+      --border: #2c3340;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --rec: #ef4444;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+      --ch-col-w: 68px;
+      --px-per-min: 3.6;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    header {
+      padding: 12px 14px 8px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .top-row { display: flex; justify-content: space-between; align-items: center; }
+    .title { font-weight: 700; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    .dot.offline { background: var(--warn); }
+    .meta-sub { font-size: 0.72rem; color: var(--muted); }
+    .icon-btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--bg);
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .segmented button {
+      background: none;
+      border: none;
+      color: var(--muted);
+      padding: 6px;
+      border-radius: 7px;
+      font-weight: 600;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .segmented button.active { background: var(--surface-2); color: var(--text); }
+    .strip { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; align-items: center; }
+    .strip::-webkit-scrollbar { display: none; }
+    .chip {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .chip.active { background: var(--accent); color: #082f49; border-color: var(--accent); font-weight: 700; }
+    .jump-btn {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 0.74rem;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .jump-btn.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+    main { flex: 1; overflow-y: auto; padding: 10px 12px 78px; }
+
+    /* Now & Next */
+    .ch-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+    .ch-badge {
+      width: 54px;
+      flex-shrink: 0;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+    }
+    .ch-badge img { width: 36px; height: 22px; object-fit: contain; border-radius: 4px; }
+    .ch-num { font-size: 0.72rem; color: var(--muted); font-weight: 700; }
+    .prog-info { flex: 1; min-width: 0; cursor: pointer; }
+    .now-title {
+      font-weight: 600;
+      font-size: 0.92rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); flex-shrink: 0; }
+    .now-meta { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
+    .bar-bg { height: 3px; background: var(--surface-2); border-radius: 2px; margin: 6px 0; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .next-title { font-size: 0.78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rec-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 0.95rem;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .rec-btn.active { background: rgba(239, 68, 68, 0.18); border-color: var(--rec); color: var(--rec); }
+    .fav-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 0.95rem;
+      line-height: 1;
+      padding: 2px 4px;
+      cursor: pointer;
+    }
+    .fav-btn.active { color: var(--warn); }
+
+    /* Multi-Day Timeline Grid */
+    .day-bar {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin-bottom: 8px;
+      padding-bottom: 2px;
+    }
+    .day-bar::-webkit-scrollbar { display: none; }
+    .day-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 9px;
+      padding: 6px 11px;
+      font-size: 0.76rem;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .day-pill.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--accent);
+      color: var(--text);
+      font-weight: 700;
+    }
+    .tl-scroll {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      position: relative;
+    }
+    .tl-ruler {
+      display: flex;
+      height: 28px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-2);
+      position: sticky;
+      top: 0;
+      z-index: 3;
+    }
+    .tl-corner {
+      position: sticky;
+      left: 0;
+      z-index: 4;
+      width: var(--ch-col-w);
+      flex-shrink: 0;
+      background: var(--surface-2);
+      border-right: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.68rem;
+      color: var(--muted);
+    }
+    .tl-ticks { position: relative; height: 100%; }
+    .tl-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid var(--border);
+      padding-left: 4px;
+      font-size: 0.68rem;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      white-space: nowrap;
+    }
+    .tl-tick.day-start {
+      border-left: 2px solid var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .tl-row {
+      display: flex;
+      height: 58px;
+      border-bottom: 1px solid var(--border);
+      position: relative;
+      contain: layout style;
+    }
+    .tl-row:last-child { border-bottom: none; }
+    .tl-ch {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      width: var(--ch-col-w);
+      flex-shrink: 0;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.7rem;
+      padding: 2px;
+    }
+    .tl-track { position: relative; height: 100%; }
+    .tl-block {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 6px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      contain: layout style;
+    }
+    .tl-block.scheduled {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: var(--rec);
+    }
+    .tl-b-title {
+      font-size: 0.76rem;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tl-b-time { font-size: 0.66rem; color: var(--muted); }
+    .now-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--accent);
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    /* Scheduled & Search */
+    .card-row {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .search-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.92rem;
+      margin-bottom: 12px;
+    }
+
+    nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 62px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      z-index: 10;
+    }
+    nav button {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 0.76rem;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+    }
+    nav button.active { color: var(--accent); }
+
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      z-index: 20;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .backdrop.open { display: flex; }
+    .sheet {
+      background: var(--surface);
+      width: 100%;
+      max-width: 540px;
+      border-radius: 18px 18px 0 0;
+      padding: 18px 16px 28px;
+      border-top: 1px solid var(--border);
+      max-height: 85dvh;
+      overflow-y: auto;
+    }
+    .sheet h3 { margin: 0 0 4px; font-size: 1.08rem; }
+    .sheet .sub { color: var(--muted); font-size: 0.82rem; margin-bottom: 12px; }
+    .sheet p { font-size: 0.88rem; line-height: 1.45; color: #cbd5e1; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+    .btn-rec {
+      background: var(--rec);
+      color: #fff;
+      border: none;
+      padding: 11px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+    .btn-sec {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 11px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    .field input {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="top-row">
+    <div>
+      <div class="title">
+        <span id="connDot" class="dot offline"></span>
+        <span>NextPVR Guide</span>
+      </div>
+      <div id="syncMeta" class="meta-sub">Not synced yet</div>
+    </div>
+    <div style="display:flex; gap:6px;">
+      <button class="icon-btn" onclick="syncAll()">↻ Sync</button>
+      <button class="icon-btn" onclick="openSettings()">⚙ Setup</button>
+    </div>
+  </div>
+
+  <div id="guideControls" style="display:flex; flex-direction:column; gap:8px;">
+    <div class="segmented">
+      <button id="btnNowNext" class="active" onclick="setGuideMode('nownext')">Now &amp; Next</button>
+      <button id="btnTimeline" onclick="setGuideMode('timeline')">Timeline (7d)</button>
+    </div>
+    <div class="strip">
+      <button id="jumpNow" class="jump-btn active" onclick="setTimePreset('now')">Now</button>
+      <button id="jump20" class="jump-btn" onclick="setTimePreset('2000')">20:00 Prime</button>
+      <button id="jump24" class="jump-btn" onclick="setTimePreset('+24h')">+24h</button>
+      <span style="color:var(--border)">|</span>
+      <div id="groupChips" style="display:flex; gap:6px;">
+        <button class="chip active" data-group="All" onclick="setGroup('All', this)">All</button>
+        <button class="chip" data-group="FAV" onclick="setGroup('FAV', this)">★ Favorites</button>
+        <button class="chip" data-group="HD" onclick="setGroup('HD', this)">HD</button>
+        <button class="chip" data-group="BBC" onclick="setGroup('BBC', this)">BBC</button>
+        <button class="chip" data-group="ITV" onclick="setGroup('ITV', this)">ITV</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main id="mainView"></main>
+
+<nav>
+  <button id="tabGuide" class="active" onclick="setTab('guide')">📺<span>Guide</span></button>
+  <button id="tabSched" onclick="setTab('scheduled')">⏺<span>Scheduled (<span id="schedCount">0</span>)</span></button>
+  <button id="tabSearch" onclick="setTab('search')">🔍<span>Search</span></button>
+</nav>
+
+<div class="backdrop" id="detailBackdrop" onclick="if(event.target===this) closeSheet('detailBackdrop')">
+  <div class="sheet" id="detailContent"></div>
+</div>
+
+<div class="backdrop" id="settingsBackdrop" onclick="if(event.target===this) closeSheet('settingsBackdrop')">
+  <div class="sheet">
+    <h3>NextPVR Server</h3>
+    <div class="sub">Connects directly to your NextPVR server on the network</div>
+    <div class="field">
+      <label>Server IP address (e.g. 192.168.1.50 or 192.168.1.50:8866)</label>
+      <input id="cfgServer" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.50:8866" />
+    </div>
+    <div class="field">
+      <label>NextPVR PIN (Default: 123456)</label>
+      <input id="cfgPin" type="password" placeholder="123456" />
+    </div>
+    <div class="btn-row">
+      <button class="btn-rec" style="background:var(--accent); color:#082f49;" onclick="saveSettings()">Save &amp; Sync</button>
+      <button class="btn-sec" onclick="closeSheet('settingsBackdrop')">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const PX_PER_MIN = 3.6;
+
+function md5(str) {
+  function cmn(q, a, b, x, s, t) { a = (((a + q) | 0) + ((x + t) | 0)) | 0; return (((a << s) | (a >>> (32 - s))) + b) | 0; }
+  function ff(a, b, c, d, x, s, t) { return cmn((b & c) | ((~b) & d), a, b, x, s, t); }
+  function gg(a, b, c, d, x, s, t) { return cmn((b & d) | (c & (~d)), a, b, x, s, t); }
+  function hh(a, b, c, d, x, s, t) { return cmn(b ^ c ^ d, a, b, x, s, t); }
+  function ii(a, b, c, d, x, s, t) { return cmn(c ^ (b | (~d)), a, b, x, s, t); }
+  function md5cycle(x, k) {
+    let [a, b, c, d] = x;
+    a = ff(a, b, c, d, k[0], 7, -680876936); d = ff(d, a, b, c, k[1], 12, -389564586);
+    c = ff(c, d, a, b, k[2], 17, 606105819); b = ff(b, c, d, a, k[3], 22, -1044525330);
+    a = ff(a, b, c, d, k[4], 7, -176418897); d = ff(d, a, b, c, k[5], 12, 1200080426);
+    c = ff(c, d, a, b, k[6], 17, -1473231341); b = ff(b, c, d, a, k[7], 22, -45705983);
+    a = ff(a, b, c, d, k[8], 7, 1770035416); d = ff(d, a, b, c, k[9], 12, -1958414417);
+    c = ff(c, d, a, b, k[10], 17, -42063); b = ff(b, c, d, a, k[11], 22, -1990404162);
+    a = ff(a, b, c, d, k[12], 7, 1804603682); d = ff(d, a, b, c, k[13], 12, -40341101);
+    c = ff(c, d, a, b, k[14], 17, -1502002290); b = ff(b, c, d, a, k[15], 22, 1236535329);
+    a = gg(a, b, c, d, k[1], 5, -165796510); d = gg(d, a, b, c, k[6], 9, -1069501632);
+    c = gg(c, d, a, b, k[11], 14, 643717713); b = gg(b, c, d, a, k[0], 20, -373897302);
+    a = gg(a, b, c, d, k[5], 5, -701558691); d = gg(d, a, b, c, k[10], 9, 38016083);
+    c = gg(c, d, a, b, k[15], 14, -660478335); b = gg(b, c, d, a, k[4], 20, -405537848);
+    a = gg(a, b, c, d, k[9], 5, 568446438); d = gg(d, a, b, c, k[14], 9, -1019803690);
+    c = gg(c, d, a, b, k[3], 14, -187363961); b = gg(b, c, d, a, k[8], 20, 1163531501);
+    a = gg(a, b, c, d, k[13], 5, -1444681467); d = gg(d, a, b, c, k[2], 9, -51403784);
+    c = gg(c, d, a, b, k[7], 14, 1735328473); b = gg(b, c, d, a, k[12], 20, -1926607734);
+    a = hh(a, b, c, d, k[5], 4, -378558); d = hh(d, a, b, c, k[8], 11, -2022574463);
+    c = hh(c, d, a, b, k[11], 16, 1839030562); b = hh(b, c, d, a, k[14], 23, -35309556);
+    a = hh(a, b, c, d, k[1], 4, -1530992060); d = hh(d, a, b, c, k[4], 11, 1272893353);
+    c = hh(c, d, a, b, k[7], 16, -155497632); b = hh(b, c, d, a, k[10], 23, -1094730640);
+    a = hh(a, b, c, d, k[13], 4, 681279174); d = hh(d, a, b, c, k[0], 11, -358537222);
+    c = hh(c, d, a, b, k[3], 16, -722521979); b = hh(b, c, d, a, k[6], 23, 76029189);
+    a = hh(a, b, c, d, k[9], 4, -640364487); d = hh(d, a, b, c, k[12], 11, -421815835);
+    c = hh(c, d, a, b, k[15], 16, 530742520); b = hh(b, c, d, a, k[2], 23, -995338651);
+    a = ii(a, b, c, d, k[0], 6, -198630844); d = ii(d, a, b, c, k[7], 10, 1126891415);
+    c = ii(c, d, a, b, k[14], 15, -1416354905); b = ii(b, c, d, a, k[5], 21, -57434055);
+    a = ii(a, b, c, d, k[12], 6, 1700485571); d = ii(d, a, b, c, k[3], 10, -1894986606);
+    c = ii(c, d, a, b, k[10], 15, -1051523); b = ii(b, c, d, a, k[1], 21, -2054922799);
+    a = ii(a, b, c, d, k[8], 6, 1873313359); d = ii(d, a, b, c, k[15], 10, -30611744);
+    c = ii(c, d, a, b, k[6], 15, -1560198380); b = ii(b, c, d, a, k[13], 21, 1309151649);
+    a = ii(a, b, c, d, k[4], 6, -145523070); d = ii(d, a, b, c, k[11], 10, -1120210379);
+    c = ii(c, d, a, b, k[2], 15, 718787259); b = ii(b, c, d, a, k[9], 21, -343485551);
+    x[0] = (a + x[0]) | 0; x[1] = (b + x[1]) | 0; x[2] = (c + x[2]) | 0; x[3] = (d + x[3]) | 0;
+  }
+  const n = str.length, state = [1732584193, -271733879, -1732584194, 271733878];
+  let i;
+  for (i = 64; i <= str.length; i += 64) {
+    const tail = [];
+    for (let j = 0; j < 64; j += 4)
+      tail[j >> 2] = str.charCodeAt(i - 64 + j) + (str.charCodeAt(i - 63 + j) << 8) +
+        (str.charCodeAt(i - 62 + j) << 16) + (str.charCodeAt(i - 61 + j) << 24);
+    md5cycle(state, tail);
+  }
+  str = str.substring(i - 64);
+  const tail = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+  for (i = 0; i < str.length; i++) tail[i >> 2] |= str.charCodeAt(i) << ((i % 4) << 3);
+  tail[i >> 2] |= 0x80 << ((i % 4) << 3);
+  if (i > 55) { md5cycle(state, tail); for (i = 0; i < 16; i++) tail[i] = 0; }
+  tail[14] = n * 8;
+  md5cycle(state, tail);
+  const hex = '0123456789abcdef';
+  return state.map(v => {
+    let s = '';
+    for (let j = 0; j < 4; j++) s += hex[(v >> (j * 8 + 4)) & 15] + hex[(v >> (j * 8)) & 15];
+    return s;
+  }).join('');
+}
+
+const state = {
+  pin: localStorage.getItem('npvr_pin') || '123456',
+  sid: null,
+  connected: false,
+  lastSync: localStorage.getItem('npvr_last_sync') || '',
+  lastError: '',
+  tab: 'guide',
+  schedSub: 'pending',
+  guideMode: 'nownext',
+  timePreset: 'now',
+  tlDayOffset: 0,
+  group: localStorage.getItem('npvr_group') || 'All',
+  searchQuery: '',
+  favorites: JSON.parse(localStorage.getItem('npvr_favorites') || '[]'),
+  channels: JSON.parse(localStorage.getItem('npvr_channels') || '[]'),
+  listings: JSON.parse(localStorage.getItem('npvr_listings') || '{}'),
+  recordings: JSON.parse(localStorage.getItem('npvr_recs') || '[]'),
+  recurring: JSON.parse(localStorage.getItem('npvr_recurring') || '[]')
+};
+
+function escHtml(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function findChannel(chId) {
+  return state.channels.find(c => String(c.id) === String(chId));
+}
+
+function findProgram(chId, progId) {
+  return (state.listings[chId] || []).find(p => String(p.id) === String(progId));
+}
+
+function getDayStartUnix(dayOffset = 0) {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return Math.floor(d.getTime() / 1000) + dayOffset * 86400;
+}
+
+function formatDayLabel(dayOffset) {
+  if (dayOffset === 0) return 'Today';
+  if (dayOffset === 1) return 'Tomorrow';
+  const d = new Date(getDayStartUnix(dayOffset) * 1000);
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function getTargetTimestamp() {
+  const now = Math.floor(Date.now() / 1000);
+  if (state.timePreset === '+24h') return now + 86400;
+  if (state.timePreset === '2000') {
+    const d = new Date();
+    d.setHours(20, 0, 0, 0);
+    return Math.floor(d.getTime() / 1000);
+  }
+  return now;
+}
+
+function seedFallbackData() {
+  if (state.channels.length) return;
+  const day0 = getDayStartUnix(0);
+  state.channels = [
+    { id: 101, number: 101, name: 'BBC One HD' },
+    { id: 102, number: 102, name: 'BBC Two HD' },
+    { id: 103, number: 103, name: 'ITV1 HD' },
+    { id: 104, number: 104, name: 'Channel 4 HD' }
+  ];
+  const titles = ['Breakfast', 'News at One', 'The Chase', 'Evening News', 'Drama Series', 'Late Night Show'];
+  state.listings = {};
+  state.channels.forEach((ch, cIdx) => {
+    const list = [];
+    for (let day = 0; day < 7; day++) {
+      let cursor = getDayStartUnix(day) + 6 * 3600;
+      for (let slot = 0; slot < 6; slot++) {
+        const dur = (slot === 4 ? 2 : 3) * 3600;
+        list.push({
+          id: ch.id * 1000 + day * 20 + slot,
+          channelId: ch.id,
+          name: `${titles[(slot + cIdx) % titles.length]} (${formatDayLabel(day)})`,
+          start: cursor,
+          end: cursor + dur,
+          desc: `Scheduled broadcast on ${ch.name} for ${formatDayLabel(day)}.`
+        });
+        cursor += dur;
+      }
+    }
+    state.listings[ch.id] = list;
+  });
+}
+
+async function apiCall(params) {
+  const qs = new URLSearchParams({ ...params, format: 'json' });
+  if (state.sid) qs.set('sid', state.sid);
+  const res = await fetch(`/service?${qs.toString()}`);
+  if (!res.ok) {
+    let m = '';
+    try { m = (await res.json()).msg || ''; } catch (e) {}
+    throw new Error(m || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+async function login() {
+  const init = await apiCall({ method: 'session.initiate', ver: '1.0', device: 'pwa' });
+  state.sid = init.sid;
+  const hash = md5(`:${md5(state.pin)}:${init.salt}`);
+  const auth = await apiCall({ method: 'session.login', md5: hash });
+  if (auth.stat !== 'ok') throw new Error('PIN rejected');
+  state.connected = true;
+}
+
+async function syncAll() {
+  const dot = document.getElementById('connDot');
+  try {
+    await login();
+    const [chRes, recRes, ruleRes] = await Promise.all([
+      apiCall({ method: 'channel.list' }),
+      apiCall({ method: 'recording.list', filter: 'pending' }),
+      apiCall({ method: 'recording.recurring.list' })
+    ]);
+    state.channels = (chRes.channels || []).map(c => ({
+      id: c.id ?? c.channelId,
+      number: c.number ?? c.channelNumber,
+      name: c.name ?? c.channelName ?? '',
+      icon: Boolean(c.channelIcon)
+    }));
+
+    const now = Math.floor(Date.now() / 1000);
+    const map = {};
+    const batchSize = 12;
+    for (let i = 0; i < state.channels.length; i += batchSize) {
+      const batch = state.channels.slice(i, i + batchSize);
+      const results = await Promise.all(
+        batch.map(ch =>
+          apiCall({
+            method: 'channel.listings',
+            channel_id: ch.id,
+            start: now - 3600,
+            end: now + 7 * 86400
+          }).catch(() => ({ listings: [] }))
+        )
+      );
+      batch.forEach((ch, idx) => {
+        map[ch.id] = (results[idx].listings || []).map(p => ({
+          id: p.id,
+          channelId: ch.id,
+          name: p.name || '',
+          start: p.start,
+          end: p.end,
+          desc: p.desc ?? p.description ?? ''
+        }));
+      });
+    }
+    state.listings = map;
+    state.recordings = recRes.recordings || [];
+    state.recurring = ruleRes.recurrings || ruleRes.recordings || ruleRes.recurring || [];
+    state.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    state.lastError = '';
+    localStorage.setItem('npvr_channels', JSON.stringify(state.channels));
+    localStorage.setItem('npvr_listings', JSON.stringify(state.listings));
+    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
+    localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+    localStorage.setItem('npvr_last_sync', state.lastSync);
+    dot.classList.remove('offline');
+  } catch (err) {
+    console.error('NextPVR sync failed:', err);
+    state.connected = false;
+    state.lastError = err?.message || 'Connection failed';
+    dot.classList.add('offline');
+    seedFallbackData();
+  }
+  render();
+}
+
+function isScheduled(eventId) {
+  return state.recordings.some(r => String(r.epgEventId) === String(eventId) || String(r.id) === String(eventId));
+}
+
+async function toggleRecord(event, recurring = false) {
+  if (!event || !event.id) return;
+  try {
+    const existing = state.recordings.find(r => String(r.epgEventId) === String(event.id) || String(r.id) === String(event.id));
+    if (existing && !recurring) {
+      if (state.connected) await apiCall({ method: 'recording.delete', recording_id: existing.id });
+      state.recordings = state.recordings.filter(r => String(r.id) !== String(existing.id));
+    } else if (!existing || recurring) {
+      let recId = Date.now();
+      if (state.connected) {
+        const res = await apiCall({
+          method: 'recording.save',
+          event_id: event.id,
+          recurring: recurring ? 'true' : 'false',
+          pre_padding: 2,
+          post_padding: 5
+        });
+        if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save recording failed');
+        if (res.recording?.id) recId = res.recording.id;
+      }
+      if (recurring) {
+        state.recurring.push({ id: recId, name: event.name, channelId: event.channelId });
+        localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+      } else {
+        state.recordings.push({
+          id: recId,
+          epgEventId: event.id,
+          name: event.name,
+          channelId: event.channelId,
+          startTime: event.start
+        });
+      }
+    }
+    state.lastError = '';
+    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
+  } catch (err) {
+    console.error('Recording update failed:', err);
+    state.lastError = err?.message || 'Recording update failed';
+  }
+  closeSheet('detailBackdrop');
+  render();
+}
+
+async function cancelRecordingById(recId) {
+  try {
+    if (state.connected) await apiCall({ method: 'recording.delete', recording_id: recId });
+    state.recordings = state.recordings.filter(r => String(r.id) !== String(recId));
+    state.lastError = '';
+    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
+  } catch (err) {
+    console.error('Cancel recording failed:', err);
+    state.lastError = err?.message || 'Cancel failed';
+  }
+  render();
+}
+
+async function removeRecurringRule(ruleId) {
+  try {
+    if (state.connected) await apiCall({ method: 'recording.recurring.delete', recurring_id: ruleId });
+    state.recurring = state.recurring.filter(x => String(x.id) !== String(ruleId));
+    state.lastError = '';
+    localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+  } catch (err) {
+    console.error('Remove series rule failed:', err);
+    state.lastError = err?.message || 'Remove rule failed';
+  }
+  render();
+}
+
+function fmtTime(unix) {
+  return new Date(unix * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function filteredChannels() {
+  if (state.group === 'FAV') return state.channels.filter(c => isFavorite(c.id));
+  if (state.group === 'All') return state.channels;
+  return state.channels.filter(c => c.name.toUpperCase().includes(state.group));
+}
+
+function isFavorite(chId) {
+  return state.favorites.some(id => String(id) === String(chId));
+}
+
+function toggleFavorite(chId) {
+  const key = String(chId);
+  if (isFavorite(key)) {
+    state.favorites = state.favorites.filter(id => String(id) !== key);
+  } else {
+    state.favorites.push(key);
+  }
+  localStorage.setItem('npvr_favorites', JSON.stringify(state.favorites));
+  render();
+}
+
+let tlOrigin = 0;
+let tlWinStart = 0;
+let tlWinEnd = 0;
+
+function getTimelineScrollLeft(dayOffset) {
+  if (dayOffset === 0 && state.timePreset !== '2000') return 0;
+  const target = getDayStartUnix(dayOffset) + 20 * 3600;
+  return Math.max(0, Math.round(((target - tlOrigin) / 60) * PX_PER_MIN));
+}
+
+function jumpTimelineToDay(dayOffset) {
+  state.tlDayOffset = dayOffset;
+  const scroller = document.getElementById('tlScroll');
+  if (scroller) {
+    const left = getTimelineScrollLeft(dayOffset);
+    renderTimelineWindow(tlOrigin + Math.round((left / PX_PER_MIN) * 60));
+    scroller.scrollLeft = left;
+  }
+  updateTimelineDayIndicator(dayOffset);
+}
+
+function updateTimelineDayIndicator(dayOffset) {
+  const corner = document.getElementById('tlCorner');
+  if (corner) corner.textContent = formatDayLabel(dayOffset);
+  document.querySelectorAll('.day-bar .day-pill').forEach((btn, idx) => {
+    btn.classList.toggle('active', idx === dayOffset);
+  });
+}
+
+function renderTimelineWindow(centerUnix) {
+  const day0 = getDayStartUnix(0);
+  const tlEnd = day0 + 7 * 86400;
+  tlWinStart = Math.max(tlOrigin, centerUnix - 10 * 3600);
+  tlWinEnd = Math.min(tlEnd, centerUnix + 20 * 3600);
+
+  const ticksEl = document.getElementById('tlTicks');
+  if (ticksEl) {
+    const firstTick = Math.ceil(tlWinStart / 3600) * 3600;
+    let ticksHtml = '';
+    for (let t = firstTick; t <= tlWinEnd; t += 3600) {
+      const h = new Date(t * 1000).getHours();
+      const dayIdx = Math.floor((t - day0) / 86400);
+      const left = Math.round(((t - tlOrigin) / 60) * PX_PER_MIN);
+      const isDayStart = h === 0;
+      const label = isDayStart ? `${formatDayLabel(dayIdx)} 00:00` : `${String(h).padStart(2, '0')}:00`;
+      ticksHtml += `<div class="tl-tick ${isDayStart ? 'day-start' : ''}" style="left:${left}px; width:${60 * PX_PER_MIN}px;">${label}</div>`;
+    }
+    ticksEl.innerHTML = ticksHtml;
+  }
+
+  document.querySelectorAll('.tl-track[data-ch-id]').forEach(track => {
+    const chId = track.dataset.chId;
+    const progs = (state.listings[chId] || []).filter(p => p.end > tlWinStart && p.start < tlWinEnd);
+    track.innerHTML = progs.map(p => {
+      const clampedStart = Math.max(p.start, tlOrigin);
+      const clampedEnd = Math.min(p.end, tlEnd);
+      const left = Math.round(((clampedStart - tlOrigin) / 60) * PX_PER_MIN);
+      const width = Math.max(28, Math.round(((clampedEnd - clampedStart) / 60) * PX_PER_MIN) - 2);
+      const sched = isScheduled(p.id) ? 'scheduled' : '';
+      return `
+        <div class="tl-block ${sched}" style="left:${left}px; width:${width}px;"
+          data-action="detail" data-ch-id="${escHtml(chId)}" data-prog-id="${escHtml(p.id)}">
+          <div class="tl-b-title">${sched ? '🔴 ' : ''}${escHtml(p.name)}</div>
+          <div class="tl-b-time">${fmtTime(p.start)}–${fmtTime(p.end)}</div>
+        </div>`;
+    }).join('');
+  });
+}
+
+function renderTimeline() {
+  const tlDays = 7;
+  const day0 = getDayStartUnix(0);
+  const tlEnd = day0 + tlDays * 86400;
+  tlOrigin = Math.floor(Date.now() / 1000);
+  const trackWidth = Math.max(600, Math.round(((tlEnd - tlOrigin) / 60) * PX_PER_MIN));
+
+  const dayPills = Array.from({ length: tlDays }, (_, idx) => {
+    const active = idx === state.tlDayOffset ? 'active' : '';
+    return `<button class="day-pill ${active}" onclick="jumpTimelineToDay(${idx})">${formatDayLabel(idx)}</button>`;
+  }).join('');
+
+  const rows = filteredChannels().map(ch => {
+    const fav = isFavorite(ch.id);
+    return `
+    <div class="tl-row">
+      <div class="tl-ch">
+        <div style="display:flex;align-items:center;gap:2px;">
+          <strong>${escHtml(ch.number)}</strong>
+          <button class="fav-btn ${fav ? 'active' : ''}" data-action="fav" data-ch-id="${escHtml(ch.id)}" title="Toggle favorite">${fav ? '★' : '☆'}</button>
+        </div>
+        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60px;">${escHtml(ch.name)}</span>
+      </div>
+      <div class="tl-track" data-ch-id="${escHtml(ch.id)}" style="width:${trackWidth}px;"></div>
+    </div>`;
+  }).join('');
+
+  return `
+    <div class="day-bar">${dayPills}</div>
+    <div class="tl-scroll" id="tlScroll">
+      <div class="tl-ruler" style="width:calc(var(--ch-col-w) + ${trackWidth}px);">
+        <div class="tl-corner" id="tlCorner">${formatDayLabel(state.tlDayOffset)}</div>
+        <div class="tl-ticks" id="tlTicks" style="width:${trackWidth}px;"></div>
+      </div>
+      <div style="width:calc(var(--ch-col-w) + ${trackWidth}px); position:relative;">
+        ${rows}
+        <div class="now-line" style="left:var(--ch-col-w);"></div>
+      </div>
+    </div>`;
+}
+
+function renderSearchResults() {
+  const container = document.getElementById('searchResults');
+  if (!container) return;
+  const q = state.searchQuery.trim().toLowerCase();
+  const hits = [];
+  if (q.length >= 2) {
+    state.channels.forEach(ch => {
+      (state.listings[ch.id] || []).forEach(p => {
+        if ((p.name || '').toLowerCase().includes(q) || (p.desc || '').toLowerCase().includes(q)) hits.push({ p, ch });
+      });
+    });
+  }
+  if (q.length >= 2 && !hits.length) {
+    container.innerHTML = `<p style="color:var(--muted);text-align:center;margin-top:24px;">No matching programs.</p>`;
+    return;
+  }
+  container.innerHTML = hits.map(({ p, ch }) => `
+    <div class="card-row" data-action="detail" data-ch-id="${escHtml(ch.id)}" data-prog-id="${escHtml(p.id)}">
+      <div>
+        <div style="font-weight:600">${isScheduled(p.id) ? '🔴 ' : ''}${escHtml(p.name)}</div>
+        <div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)} · ${fmtTime(p.start)}</div>
+      </div>
+      <span style="color:var(--accent);font-size:0.8rem">Details ›</span>
+    </div>`).join('');
+}
+
+function render() {
+  document.getElementById('schedCount').textContent = state.recordings.length;
+  const statusLabel = state.connected
+    ? 'Live'
+    : state.lastError
+      ? `Cached/Demo (${state.lastError})`
+      : 'Cached/Demo';
+  document.getElementById('syncMeta').textContent = state.lastSync
+    ? `Synced ${state.lastSync} · ${statusLabel}`
+    : state.lastError
+      ? `Sync failed: ${state.lastError} · Using demo EPG`
+      : 'Using cached/demo EPG';
+  document.getElementById('guideControls').style.display = state.tab === 'guide' ? 'flex' : 'none';
+
+  const main = document.getElementById('mainView');
+  const target = getTargetTimestamp();
+  const realNow = Math.floor(Date.now() / 1000);
+
+  if (state.tab === 'guide' && state.guideMode === 'nownext') {
+    const list = filteredChannels();
+    main.innerHTML = list.length ? list.map(ch => {
+      const epg = state.listings[ch.id] || [];
+      const cur = epg.find(p => p.start <= target && p.end > target) || epg[0];
+      const nxt = epg.find(p => cur && p.start >= cur.end);
+      const pct = cur ? Math.min(100, Math.max(5, ((realNow - cur.start) / (cur.end - cur.start)) * 100)) : 0;
+      const sched = cur && isScheduled(cur.id);
+      const fav = isFavorite(ch.id);
+      const iconUrl = state.connected && ch.icon ? `/service?method=channel.icon&channel_id=${encodeURIComponent(ch.id)}&sid=${encodeURIComponent(state.sid)}` : '';
+      return `
+        <div class="ch-card">
+          <div class="ch-badge">
+            ${iconUrl ? `<img src="${iconUrl}" onerror="this.style.display='none'"/>` : ''}
+            <span class="ch-num">${escHtml(ch.number)}</span>
+            <span style="font-size:0.68rem;font-weight:700;">${escHtml(ch.name.split(' ')[0])}</span>
+            <button class="fav-btn ${fav ? 'active' : ''}" data-action="fav" data-ch-id="${escHtml(ch.id)}" title="Toggle favorite">${fav ? '★' : '☆'}</button>
+          </div>
+          <div class="prog-info" ${cur ? `data-action="detail" data-ch-id="${escHtml(ch.id)}" data-prog-id="${escHtml(cur.id)}"` : ''}>
+            <div class="now-title">${sched ? '<span class="rec-dot"></span>' : ''}${cur ? escHtml(cur.name) : 'No EPG data'}</div>
+            <div class="now-meta">${cur ? `${fmtTime(cur.start)} – ${fmtTime(cur.end)}` : ''}</div>
+            <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
+            <div class="next-title">Next: ${nxt ? `${fmtTime(nxt.start)} ${escHtml(nxt.name)}` : '—'}</div>
+          </div>
+          ${cur ? `<button class="rec-btn ${sched ? 'active' : ''}" data-action="record" data-ch-id="${escHtml(ch.id)}" data-prog-id="${escHtml(cur.id)}">⏺</button>` : ''}
+        </div>`;
+    }).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">${state.group === 'FAV' ? 'No favorite stations yet. Tap ☆ on any channel to add it.' : 'No channels match this filter.'}</p>`;
+  } else if (state.tab === 'guide' && state.guideMode === 'timeline') {
+    const list = filteredChannels();
+    if (!list.length) {
+      main.innerHTML = `<p style="color:var(--muted);text-align:center;margin-top:32px;">${state.group === 'FAV' ? 'No favorite stations yet. Tap ☆ on any channel to add it.' : 'No channels match this filter.'}</p>`;
+      return;
+    }
+    main.innerHTML = renderTimeline();
+    const scroller = document.getElementById('tlScroll');
+    if (scroller) {
+      const day0 = getDayStartUnix(0);
+      const initialLeft = getTimelineScrollLeft(state.tlDayOffset);
+      scroller.scrollLeft = initialLeft;
+      renderTimelineWindow(tlOrigin + Math.round((initialLeft / PX_PER_MIN) * 60));
+
+      let scrollRaf = 0;
+      scroller.addEventListener('scroll', () => {
+        if (scrollRaf) return;
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = 0;
+          const viewStart = tlOrigin + Math.round((scroller.scrollLeft / PX_PER_MIN) * 60);
+          const viewEnd = viewStart + Math.round((scroller.clientWidth / PX_PER_MIN) * 60);
+          const dayIdx = Math.max(0, Math.min(6, Math.floor((viewStart - day0) / 86400)));
+          if (dayIdx !== state.tlDayOffset) {
+            state.tlDayOffset = dayIdx;
+            updateTimelineDayIndicator(dayIdx);
+          }
+          if (viewStart < tlWinStart + 3 * 3600 || viewEnd > tlWinEnd - 3 * 3600) {
+            renderTimelineWindow(viewStart);
+          }
+        });
+      }, { passive: true });
+    }
+  } else if (state.tab === 'scheduled') {
+    const subBar = `
+      <div class="segmented" style="margin-bottom:12px;">
+        <button class="${state.schedSub === 'pending' ? 'active' : ''}" onclick="state.schedSub='pending'; render();">Upcoming (${state.recordings.length})</button>
+        <button class="${state.schedSub === 'recurring' ? 'active' : ''}" onclick="state.schedSub='recurring'; render();">Series Rules (${state.recurring.length})</button>
+      </div>`;
+    if (state.schedSub === 'pending') {
+      const items = state.recordings.length ? state.recordings.map(r => {
+        const ch = findChannel(r.channelId) || { name: 'Channel' };
+        return `
+          <div class="card-row">
+            <div>
+              <div style="font-weight:600">${escHtml(r.name)}</div>
+              <div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)} · ${fmtTime(r.startTime)}</div>
+            </div>
+            <button class="icon-btn" style="color:var(--rec)" data-action="cancel-rec" data-rec-id="${escHtml(r.id)}">Cancel</button>
+          </div>`;
+      }).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No upcoming recordings.</p>`;
+      main.innerHTML = subBar + items;
+    } else {
+      const rules = state.recurring.length ? state.recurring.map(rule => `
+        <div class="card-row">
+          <div>
+            <div style="font-weight:600">🔁 ${escHtml(rule.name)}</div>
+            <div style="font-size:0.76rem;color:var(--muted)">Recurring series rule</div>
+          </div>
+          <button class="icon-btn" data-action="remove-rule" data-rule-id="${escHtml(rule.id)}">Remove</button>
+        </div>`).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No series rules configured.</p>`;
+      main.innerHTML = subBar + rules;
+    }
+  } else if (state.tab === 'search') {
+    if (!document.getElementById('searchInput')) {
+      main.innerHTML = `
+        <input id="searchInput" class="search-input" placeholder="Search titles or descriptions..." value="${escHtml(state.searchQuery)}" autofocus />
+        <div id="searchResults"></div>`;
+      document.getElementById('searchInput').addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        renderSearchResults();
+      });
+    }
+    renderSearchResults();
+  }
+}
+
+function openDetail(prog, ch) {
+  if (!prog || !prog.id) return;
+  const sched = isScheduled(prog.id);
+  const content = document.getElementById('detailContent');
+  content.innerHTML = `
+    <h3>${escHtml(prog.name)}</h3>
+    <div class="sub">${escHtml(ch?.name || 'Channel')} · ${fmtTime(prog.start)} – ${fmtTime(prog.end)}</div>
+    <p>${escHtml(prog.desc || 'No program description provided.')}</p>
+    <div class="btn-row">
+      <button class="btn-rec" data-action="detail-rec" data-ch-id="${escHtml(ch?.id ?? prog.channelId)}" data-prog-id="${escHtml(prog.id)}">
+        ${sched ? 'Cancel Recording' : '⏺ Record Episode'}
+      </button>
+      <button class="btn-sec" data-action="detail-series" data-ch-id="${escHtml(ch?.id ?? prog.channelId)}" data-prog-id="${escHtml(prog.id)}">
+        🔁 Record Series
+      </button>
+    </div>`;
+  document.getElementById('detailBackdrop').classList.add('open');
+}
+
+function closeSheet(id) { document.getElementById(id).classList.remove('open'); }
+function openSettings() {
+  document.getElementById('cfgPin').value = state.pin;
+  document.getElementById('cfgServer').value = (typeof Android !== 'undefined') ? Android.getServer() : '';
+  document.getElementById('settingsBackdrop').classList.add('open');
+}
+function saveSettings() {
+  state.pin = document.getElementById('cfgPin').value.trim() || '123456';
+  localStorage.setItem('npvr_pin', state.pin);
+  if (typeof Android !== 'undefined') Android.setServer(document.getElementById('cfgServer').value.trim());
+  closeSheet('settingsBackdrop');
+  syncAll();
+}
+function setTab(t) {
+  state.tab = t;
+  ['tabGuide', 'tabSched', 'tabSearch'].forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById(t === 'guide' ? 'tabGuide' : t === 'scheduled' ? 'tabSched' : 'tabSearch').classList.add('active');
+  render();
+}
+function setGuideMode(m) {
+  state.guideMode = m;
+  document.getElementById('btnNowNext').classList.toggle('active', m === 'nownext');
+  document.getElementById('btnTimeline').classList.toggle('active', m === 'timeline');
+  render();
+}
+function setTimePreset(p) {
+  state.timePreset = p;
+  state.tlDayOffset = p === '+24h' ? 1 : 0;
+  document.getElementById('jumpNow').classList.toggle('active', p === 'now');
+  document.getElementById('jump20').classList.toggle('active', p === '2000');
+  document.getElementById('jump24').classList.toggle('active', p === '+24h');
+  render();
+}
+function setGroup(g, el) {
+  state.group = g;
+  localStorage.setItem('npvr_group', g);
+  document.querySelectorAll('#groupChips .chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  render();
+}
+
+document.getElementById('mainView').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  if (action === 'detail') {
+    const ch = findChannel(el.dataset.chId);
+    const prog = findProgram(el.dataset.chId, el.dataset.progId);
+    openDetail(prog, ch);
+  } else if (action === 'record') {
+    const prog = findProgram(el.dataset.chId, el.dataset.progId);
+    toggleRecord(prog, false);
+  } else if (action === 'fav') {
+    toggleFavorite(el.dataset.chId);
+  } else if (action === 'cancel-rec') {
+    cancelRecordingById(el.dataset.recId);
+  } else if (action === 'remove-rule') {
+    removeRecurringRule(el.dataset.ruleId);
+  }
+});
+
+document.getElementById('detailContent').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const prog = findProgram(el.dataset.chId, el.dataset.progId);
+  if (el.dataset.action === 'detail-rec') toggleRecord(prog, false);
+  else if (el.dataset.action === 'detail-series') toggleRecord(prog, true);
+});
+
+document.querySelectorAll('#groupChips .chip').forEach(c => {
+  c.classList.toggle('active', c.dataset.group === state.group);
+});
+
+if (typeof Android !== 'undefined' && !Android.getServer()) {
+  state.lastError = 'Enter your NextPVR server IP in Setup';
+  render();
+  openSettings();
+} else {
+  syncAll();
+}
+</script>
+</body>
+</html>
