@@ -962,6 +962,7 @@ function renderSearchResults() {
       });
     });
   }
+  hits.sort((a, b) => a.p.start - b.p.start);
   if (q.length >= 2 && !hits.length) {
     container.innerHTML = `<p style="color:var(--muted);text-align:center;margin-top:24px;">No matching programs.</p>`;
     return;
@@ -970,7 +971,8 @@ function renderSearchResults() {
     <div class="card-row" data-action="detail" data-ch-id="${escHtml(ch.id)}" data-prog-id="${escHtml(p.id)}">
       <div>
         <div style="font-weight:600">${isScheduled(p.id) ? '🔴 ' : ''}${escHtml(p.name)}</div>
-        <div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)} · ${fmtTime(p.start)}</div>
+        <div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)}</div>
+        <div style="font-size:0.8rem;color:var(--accent)">${fmtDateTime(p.start)}</div>
       </div>
       <span style="color:var(--accent);font-size:0.8rem">Details ›</span>
     </div>`).join('');
