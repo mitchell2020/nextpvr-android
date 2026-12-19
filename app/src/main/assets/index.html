@@ -398,6 +398,17 @@
     }
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    .field select {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .field .two { display: flex; gap: 10px; }
+    .field .two > div { flex: 1; }
+    .raw-json { white-space: pre-wrap; word-break: break-all; font-size: 0.68rem; color: var(--muted); background: var(--bg); border-radius: 8px; padding: 8px; max-height: 160px; overflow: auto; }
     .field input {
       width: 100%;
       padding: 9px 10px;
@@ -456,6 +467,10 @@
 
 <div class="backdrop" id="detailBackdrop" onclick="if(event.target===this) closeSheet('detailBackdrop')">
   <div class="sheet" id="detailContent"></div>
+</div>
+
+<div class="backdrop" id="ruleBackdrop" onclick="if(event.target===this) closeSheet('ruleBackdrop')">
+  <div class="sheet" id="ruleContent"></div>
 </div>
 
 <div class="backdrop" id="settingsBackdrop" onclick="if(event.target===this) closeSheet('settingsBackdrop')">
@@ -750,6 +765,7 @@ async function toggleRecord(event, recurring = false) {
       if (recurring) {
         state.recurring.push({ id: recId, name: event.name, channelId: event.channelId });
         localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+        if (state.connected) { try { await refreshRecurring(); } catch (e) { /* keep local entry */ } }
       } else {
         state.recordings.push({
           id: recId,
@@ -783,6 +799,135 @@ async function cancelRecordingById(recId) {
   render();
 }
 
+const RULE_TYPES = {
+  1: 'New episodes only',
+  2: 'All episodes',
+  3: 'Daily, this timeslot',
+  4: 'Weekly, this timeslot',
+  5: 'Mon–Fri, this timeslot',
+  6: 'Weekends, this timeslot',
+  7: 'All episodes, all channels'
+};
+const KEEP_CHOICES = [0, 1, 2, 3, 4, 5, 6, 7, 10, 15, 20];
+
+function ruleNum(r, keys, min, max) {
+  for (const k of keys) {
+    const v = r[k];
+    if (v === undefined || v === null || v === '' || typeof v === 'boolean') continue;
+    const n = Number(v);
+    if (!isNaN(n) && n >= min && n <= max) return n;
+  }
+  return undefined;
+}
+
+// Reads a series link's settings from whatever field names the server used.
+function ruleInfo(r) {
+  const dir = r.directoryId ?? r.directory_id ?? r.directory;
+  const mask = r.dayMask ?? r.day_mask;
+  return {
+    type: ruleNum(r, ['recurringType', 'recurring_type', 'recordingType', 'type'], 1, 7),
+    keep: ruleNum(r, ['keep', 'keepCount'], 0, 99),
+    pre: ruleNum(r, ['prePadding', 'pre_padding'], -120, 240),
+    post: ruleNum(r, ['postPadding', 'post_padding'], -120, 240),
+    dir: typeof dir === 'string' && dir ? dir : undefined,
+    dayMask: typeof mask === 'string' && mask ? mask : undefined
+  };
+}
+
+function ruleSummary(r) {
+  const i = ruleInfo(r);
+  const parts = [];
+  if (i.type) parts.push(RULE_TYPES[i.type]);
+  if (i.keep !== undefined) parts.push(i.keep === 0 ? 'Keep all' : `Keep ${i.keep}`);
+  if (i.pre !== undefined || i.post !== undefined) parts.push(`Padding −${i.pre ?? 0}/+${i.post ?? 0} min`);
+  return parts.length ? parts.join(' · ') : 'Series link · tap to edit';
+}
+
+async function refreshRecurring() {
+  const r = await apiCall({ method: 'recording.recurring.list' });
+  const list = r.recurrings || r.recordings || r.recurring;
+  if (Array.isArray(list)) {
+    state.recurring = list;
+    localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+  }
+}
+
+function openRuleEditor(ruleId) {
+  const rule = state.recurring.find(x => String(x.id) === String(ruleId));
+  if (!rule) return;
+  state.editingRuleId = rule.id;
+  const i = ruleInfo(rule);
+  const ch = findChannel(rule.channelId);
+  const typeOpts = (i.type === undefined ? '<option value="" selected>Keep current</option>' : '') +
+    Object.entries(RULE_TYPES).map(([k, label]) => `<option value="${k}" ${Number(k) === i.type ? 'selected' : ''}>${label}</option>`).join('');
+  const keepVals = [...KEEP_CHOICES];
+  if (i.keep !== undefined && !keepVals.includes(i.keep)) keepVals.push(i.keep);
+  keepVals.sort((a, b) => a - b);
+  const keepOpts = (i.keep === undefined ? '<option value="" selected>Keep current</option>' : '') +
+    keepVals.map(k => `<option value="${k}" ${k === i.keep ? 'selected' : ''}>${k === 0 ? 'All episodes' : `Latest ${k}`}</option>`).join('');
+  document.getElementById('ruleContent').innerHTML = `
+    <h3>🔁 ${escHtml(rule.name)}</h3>
+    <div class="sub">Series Link${ch ? ' · ' + escHtml(ch.name) : ''}</div>
+    <div class="field">
+      <label>Record</label>
+      <select id="ruleType">${typeOpts}</select>
+    </div>
+    <div class="field">
+      <label>Episodes to keep</label>
+      <select id="ruleKeep">${keepOpts}</select>
+    </div>
+    <div class="field">
+      <div class="two">
+        <div><label>Start early (min)</label><input id="rulePre" type="number" inputmode="numeric" min="-120" max="240" value="${i.pre ?? ''}" placeholder="default" /></div>
+        <div><label>End late (min)</label><input id="rulePost" type="number" inputmode="numeric" min="-120" max="240" value="${i.post ?? ''}" placeholder="default" /></div>
+      </div>
+    </div>
+    <details style="margin-bottom:12px;">
+      <summary style="font-size:0.76rem;color:var(--muted);cursor:pointer">Server data</summary>
+      <div class="raw-json">${escHtml(JSON.stringify(rule, null, 1))}</div>
+    </details>
+    <div class="btn-row">
+      <button class="btn-rec" style="background:var(--accent); color:#082f49;" onclick="saveRule()">Save</button>
+      <button class="btn-sec" onclick="closeSheet('ruleBackdrop')">Close</button>
+    </div>`;
+  document.getElementById('ruleBackdrop').classList.add('open');
+}
+
+async function saveRule() {
+  const rule = state.recurring.find(x => String(x.id) === String(state.editingRuleId));
+  if (!rule) { closeSheet('ruleBackdrop'); return; }
+  const val = id => document.getElementById(id).value.trim();
+  const type = val('ruleType'), keep = val('ruleKeep'), pre = val('rulePre'), post = val('rulePost');
+  const info = ruleInfo(rule);
+  try {
+    if (state.connected) {
+      const params = { method: 'recording.recurring.save', recurring_id: rule.id, event_id: 0 };
+      const t = type !== '' ? Number(type) : info.type;
+      if (t !== undefined) { params.recurring_type = t; params.only_new = t === 1 ? 'true' : 'false'; }
+      if (keep !== '') params.keep = keep;
+      if (pre !== '') params.pre_padding = pre;
+      if (post !== '') params.post_padding = post;
+      params.directory_id = info.dir || 'Default';
+      if (info.dayMask) params.day_mask = info.dayMask;
+      const res = await apiCall(params);
+      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save series link failed');
+      await refreshRecurring();
+    } else {
+      if (type !== '') rule.recurringType = Number(type);
+      if (keep !== '') rule.keep = Number(keep);
+      if (pre !== '') rule.prePadding = Number(pre);
+      if (post !== '') rule.postPadding = Number(post);
+      localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+    }
+    state.lastError = '';
+  } catch (err) {
+    console.error('Save series link failed:', err);
+    state.lastError = err?.message || 'Save series link failed';
+  }
+  closeSheet('ruleBackdrop');
+  render();
+}
+
 async function removeRecurringRule(ruleId) {
   try {
     if (state.connected) await apiCall({ method: 'recording.recurring.delete', recurring_id: ruleId });
@@ -790,8 +935,8 @@ async function removeRecurringRule(ruleId) {
     state.lastError = '';
     localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
   } catch (err) {
-    console.error('Remove series rule failed:', err);
-    state.lastError = err?.message || 'Remove rule failed';
+    console.error('Remove series link failed:', err);
+    state.lastError = err?.message || 'Remove series link failed';
   }
   render();
 }
@@ -1064,7 +1209,7 @@ function render() {
     const subBar = `
       <div class="segmented" style="margin-bottom:12px;">
         <button class="${state.schedSub === 'pending' ? 'active' : ''}" onclick="state.schedSub='pending'; render();">Upcoming (${state.recordings.length})</button>
-        <button class="${state.schedSub === 'recurring' ? 'active' : ''}" onclick="state.schedSub='recurring'; render();">Series Rules (${state.recurring.length})</button>
+        <button class="${state.schedSub === 'recurring' ? 'active' : ''}" onclick="state.schedSub='recurring'; render();">Series Link (${state.recurring.length})</button>
       </div>`;
     if (state.schedSub === 'pending') {
       const sortedRecs = [...state.recordings].sort((a, b) => toUnix(a.startTime) - toUnix(b.startTime));
@@ -1083,14 +1228,21 @@ function render() {
       }).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No upcoming recordings.</p>`;
       main.innerHTML = subBar + items;
     } else {
-      const rules = state.recurring.length ? state.recurring.map(rule => `
+      const rules = state.recurring.length ? state.recurring.map(rule => {
+        const ch = findChannel(rule.channelId);
+        return `
         <div class="card-row">
-          <div>
+          <div style="min-width:0;flex:1;cursor:pointer" data-action="edit-rule" data-rule-id="${escHtml(rule.id)}">
             <div style="font-weight:600">🔁 ${escHtml(rule.name)}</div>
-            <div style="font-size:0.76rem;color:var(--muted)">Recurring series rule</div>
+            ${ch ? `<div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)}</div>` : ''}
+            <div style="font-size:0.78rem;color:var(--accent)">${escHtml(ruleSummary(rule))}</div>
           </div>
-          <button class="icon-btn" data-action="remove-rule" data-rule-id="${escHtml(rule.id)}">Remove</button>
-        </div>`).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No series rules configured.</p>`;
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button class="icon-btn" style="color:var(--accent)" data-action="edit-rule" data-rule-id="${escHtml(rule.id)}">Edit</button>
+            <button class="icon-btn" data-action="remove-rule" data-rule-id="${escHtml(rule.id)}">Remove</button>
+          </div>
+        </div>`;
+      }).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No series links configured.</p>`;
       main.innerHTML = subBar + rules;
     }
   } else if (state.tab === 'search') {
@@ -1184,6 +1336,8 @@ document.getElementById('mainView').addEventListener('click', (e) => {
     cancelRecordingById(el.dataset.recId);
   } else if (action === 'remove-rule') {
     removeRecurringRule(el.dataset.ruleId);
+  } else if (action === 'edit-rule') {
+    openRuleEditor(el.dataset.ruleId);
   }
 });
 
