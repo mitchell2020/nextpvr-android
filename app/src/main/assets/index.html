@@ -141,6 +141,10 @@
     .bar-bg { height: 3px; background: var(--surface-2); border-radius: 2px; margin: 6px 0; overflow: hidden; }
     .bar-fill { height: 100%; background: var(--accent); }
     .next-title { font-size: 0.78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .next-row { margin-top: 6px; padding: 7px 8px; border-radius: 8px; background: rgba(255,255,255,0.05); cursor: pointer; display: flex; align-items: center; gap: 6px; -webkit-tap-highlight-color: rgba(255,255,255,0.12); }
+    .next-row .next-title { flex: 1; min-width: 0; color: var(--text, #e6e8ec); }
+    .next-row .next-hint { font-size: 0.7rem; color: var(--muted); flex-shrink: 0; }
+    .next-row:active { background: rgba(255,255,255,0.12); }
     .rec-btn {
       width: 34px;
       height: 34px;
@@ -796,6 +800,25 @@ function fmtTime(unix) {
   return new Date(unix * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+// Accepts unix seconds, unix milliseconds, numeric strings or ISO date strings.
+function toUnix(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  let n = Number(v);
+  if (isNaN(n)) n = Date.parse(v) / 1000;
+  if (isNaN(n)) return 0;
+  return n > 1e11 ? Math.floor(n / 1000) : n;
+}
+
+// e.g. "Sat 20 Dec"
+function fmtDate(unix) {
+  return new Date(unix * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+// e.g. "Sat 20 Dec · 20:00"
+function fmtDateTime(unix) {
+  return `${fmtDate(unix)} · ${fmtTime(unix)}`;
+}
+
 function filteredChannels() {
   if (state.group === 'FAV') return state.channels.filter(c => isFavorite(c.id));
   if (state.group === 'All') return state.channels;
@@ -993,7 +1016,12 @@ function render() {
             <div class="now-title">${sched ? '<span class="rec-dot"></span>' : ''}${cur ? escHtml(cur.name) : 'No EPG data'}</div>
             <div class="now-meta">${cur ? `${fmtTime(cur.start)} – ${fmtTime(cur.end)}` : ''}</div>
             <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
-            <div class="next-title">Next: ${nxt ? `${fmtTime(nxt.start)} ${escHtml(nxt.name)}` : '—'}</div>
+            ${nxt ? `
+            <div class="next-row" data-action="detail" data-ch-id="${escHtml(ch.id)}" data-prog-id="${escHtml(nxt.id)}">
+              ${isScheduled(nxt.id) ? '<span class="rec-dot"></span>' : ''}
+              <div class="next-title">Next: ${fmtTime(nxt.start)} ${escHtml(nxt.name)}</div>
+              <span class="next-hint">⏺ Record</span>
+            </div>` : `<div class="next-title" style="margin-top:6px;">Next: —</div>`}
           </div>
           ${cur ? `<button class="rec-btn ${sched ? 'active' : ''}" data-action="record" data-ch-id="${escHtml(ch.id)}" data-prog-id="${escHtml(cur.id)}">⏺</button>` : ''}
         </div>`;
@@ -1037,13 +1065,16 @@ function render() {
         <button class="${state.schedSub === 'recurring' ? 'active' : ''}" onclick="state.schedSub='recurring'; render();">Series Rules (${state.recurring.length})</button>
       </div>`;
     if (state.schedSub === 'pending') {
-      const items = state.recordings.length ? state.recordings.map(r => {
+      const sortedRecs = [...state.recordings].sort((a, b) => toUnix(a.startTime) - toUnix(b.startTime));
+      const items = sortedRecs.length ? sortedRecs.map(r => {
         const ch = findChannel(r.channelId) || { name: 'Channel' };
+        const st = toUnix(r.startTime);
         return `
           <div class="card-row">
             <div>
               <div style="font-weight:600">${escHtml(r.name)}</div>
-              <div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)} · ${fmtTime(r.startTime)}</div>
+              <div style="font-size:0.78rem;color:var(--muted)">${escHtml(ch.name)}</div>
+              <div style="font-size:0.8rem;color:var(--accent)">${st ? fmtDateTime(st) : 'Time unknown'}</div>
             </div>
             <button class="icon-btn" style="color:var(--rec)" data-action="cancel-rec" data-rec-id="${escHtml(r.id)}">Cancel</button>
           </div>`;
@@ -1080,7 +1111,7 @@ function openDetail(prog, ch) {
   const content = document.getElementById('detailContent');
   content.innerHTML = `
     <h3>${escHtml(prog.name)}</h3>
-    <div class="sub">${escHtml(ch?.name || 'Channel')} · ${fmtTime(prog.start)} – ${fmtTime(prog.end)}</div>
+    <div class="sub">${escHtml(ch?.name || 'Channel')} · ${fmtDate(prog.start)} · ${fmtTime(prog.start)} – ${fmtTime(prog.end)}</div>
     <p>${escHtml(prog.desc || 'No program description provided.')}</p>
     <div class="btn-row">
       <button class="btn-rec" data-action="detail-rec" data-ch-id="${escHtml(ch?.id ?? prog.channelId)}" data-prog-id="${escHtml(prog.id)}">
