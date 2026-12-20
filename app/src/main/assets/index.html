@@ -335,14 +335,15 @@
       background: var(--surface);
       border-top: 1px solid var(--border);
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       z-index: 10;
     }
     nav button {
       background: none;
       border: none;
       color: var(--muted);
-      font-size: 0.76rem;
+      font-size: 0.7rem;
+      white-space: nowrap;
       font-weight: 600;
       display: flex;
       flex-direction: column;
@@ -462,6 +463,7 @@
 <nav>
   <button id="tabGuide" class="active" onclick="setTab('guide')">📺<span>Guide</span></button>
   <button id="tabSched" onclick="setTab('scheduled')">⏺<span>Scheduled (<span id="schedCount">0</span>)</span></button>
+  <button id="tabRecs" onclick="setTab('recordings')">🎬<span>Recordings</span></button>
   <button id="tabSearch" onclick="setTab('search')">🔍<span>Search</span></button>
 </nav>
 
@@ -578,7 +580,10 @@ const state = {
   channels: JSON.parse(localStorage.getItem('npvr_channels') || '[]'),
   listings: JSON.parse(localStorage.getItem('npvr_listings') || '{}'),
   recordings: JSON.parse(localStorage.getItem('npvr_recs') || '[]'),
-  recurring: JSON.parse(localStorage.getItem('npvr_recurring') || '[]')
+  recurring: JSON.parse(localStorage.getItem('npvr_recurring') || '[]'),
+  finished: JSON.parse(localStorage.getItem('npvr_finished') || '[]'),
+  finishedLoading: false,
+  finishedError: ''
 };
 
 function escHtml(v) {
@@ -706,10 +711,11 @@ async function syncAll() {
   const dot = document.getElementById('connDot');
   try {
     await login();
-    const [chRes, recRes, ruleRes] = await Promise.all([
+    const [chRes, recRes, ruleRes, doneRes] = await Promise.all([
       apiCall({ method: 'channel.list' }),
       apiCall({ method: 'recording.list', filter: 'pending' }),
-      apiCall({ method: 'recording.recurring.list' })
+      apiCall({ method: 'recording.recurring.list' }),
+      apiCall({ method: 'recording.list', filter: 'ready' }).catch(() => null)
     ]);
     state.channels = (chRes.channels || []).map(c => ({
       id: c.id ?? c.channelId,
@@ -747,6 +753,7 @@ async function syncAll() {
     state.listings = map;
     state.recordings = recRes.recordings || [];
     state.recurring = ruleRes.recurrings || ruleRes.recordings || ruleRes.recurring || [];
+    if (doneRes && doneRes.stat !== 'fail') storeFinished(doneRes.recordings || []);
     state.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     state.lastError = '';
     localStorage.setItem('npvr_channels', JSON.stringify(state.channels));
@@ -909,6 +916,69 @@ async function refreshRecurring() {
     state.recurring = list;
     localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
   }
+}
+
+function storeFinished(list) {
+  state.finished = Array.isArray(list) ? list : [];
+  try { localStorage.setItem('npvr_finished', JSON.stringify(state.finished)); }
+  catch (e) { localStorage.removeItem('npvr_finished'); }
+}
+
+async function refreshFinished() {
+  const r = await apiCall({ method: 'recording.list', filter: 'ready' });
+  if (r.stat === 'fail') throw new Error(r.msg || 'NextPVR could not list recordings');
+  storeFinished(r.recordings || []);
+}
+
+// Opening the Recordings tab: show what we have straight away, then refresh from the server.
+async function loadFinished() {
+  state.finishedLoading = true;
+  state.finishedError = '';
+  render();
+  try {
+    if (!state.connected || !state.sid) await login();
+    await refreshFinished();
+  } catch (err) {
+    state.finishedError = err?.message || 'Could not load recordings';
+  }
+  state.finishedLoading = false;
+  if (state.tab === 'recordings') render();
+}
+
+function fmtDuration(sec) {
+  const n = Number(sec);
+  if (!n || n < 0) return '';
+  const h = Math.floor(n / 3600), m = Math.round((n % 3600) / 60);
+  if (h && m) return `${h}h ${m}m`;
+  if (h) return `${h}h`;
+  return `${Math.max(1, m)} min`;
+}
+
+function recChannelName(r) {
+  const ch = findChannel(r.channelId ?? r.channel_id);
+  return ch ? ch.name : (typeof r.channel === 'string' ? r.channel : '');
+}
+
+function recStatus(r) { return String(r.status ?? ''); }
+
+function openRecInfo(recId) {
+  const r = [...state.finished, ...state.recordings].find(x => String(x.id) === String(recId));
+  if (!r) return;
+  const st = toUnix(r.startTime);
+  const dur = fmtDuration(r.duration);
+  const sub = r.subtitle || '';
+  const desc = r.desc ?? r.description ?? '';
+  const status = recStatus(r);
+  document.getElementById('detailContent').innerHTML = `
+    <h3>${escHtml(r.name || 'Recording')}</h3>
+    ${sub ? `<div class="sub" style="margin-bottom:4px">${escHtml(sub)}</div>` : ''}
+    <div class="sub">${[recChannelName(r), st ? fmtDateTime(st) : '', dur].filter(Boolean).map(escHtml).join(' · ')}</div>
+    ${status && !/^ready$/i.test(status) ? `<div class="sub" style="color:${/fail/i.test(status) ? 'var(--rec)' : 'var(--accent)'}">${escHtml(status)}</div>` : ''}
+    <p>${escHtml(desc || 'No description available.')}</p>
+    <div class="btn-row">
+      <button class="btn-sec" onclick="closeSheet('detailBackdrop')">Close</button>
+    </div>`;
+  document.getElementById('detailBackdrop').classList.add('open');
 }
 
 async function refreshRecordings() {
@@ -1386,6 +1456,47 @@ function renderView() {
       }).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No series links configured.</p>`;
       main.innerHTML = subBar + rules;
     }
+  } else if (state.tab === 'recordings') {
+    const inProgress = state.recordings.filter(r => /^recording/i.test(recStatus(r)));
+    const done = [...state.finished].sort((a, b) => toUnix(b.startTime) - toUnix(a.startTime));
+    const row = (r, live) => {
+      const st = toUnix(r.startTime);
+      const dur = fmtDuration(r.duration);
+      const status = recStatus(r);
+      const bad = /fail/i.test(status);
+      const meta = [recChannelName(r), st ? fmtTime(st) : '', dur].filter(Boolean).map(escHtml).join(' · ');
+      return `
+        <div class="card-row" style="cursor:pointer" data-action="rec-info" data-rec-id="${escHtml(r.id)}">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:600">${live ? '<span class="rec-dot" style="display:inline-block;margin-right:6px"></span>' : ''}${escHtml(r.name || 'Recording')}</div>
+            ${r.subtitle ? `<div style="font-size:0.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(r.subtitle)}</div>` : ''}
+            <div style="font-size:0.78rem;color:var(--muted)">${meta}</div>
+          </div>
+          ${live ? '<span style="color:var(--rec);font-size:0.76rem;font-weight:600">Recording</span>'
+            : bad ? '<span style="color:var(--rec);font-size:0.76rem;font-weight:600">Failed</span>'
+            : '<span style="color:var(--accent);font-size:0.8rem">Info ›</span>'}
+        </div>`;
+    };
+    let html = '';
+    if (inProgress.length) {
+      html += `<div style="font-size:0.78rem;color:var(--muted);margin:2px 2px 6px">Recording now</div>` + inProgress.map(r => row(r, true)).join('');
+    }
+    let lastDay = '';
+    done.forEach(r => {
+      const st = toUnix(r.startTime);
+      const day = st ? fmtDate(st) : 'Unknown date';
+      if (day !== lastDay) {
+        html += `<div style="font-size:0.78rem;color:var(--accent);margin:12px 2px 6px;font-weight:600">${escHtml(day)}</div>`;
+        lastDay = day;
+      }
+      html += row(r, false);
+    });
+    const note = state.finishedError
+      ? `<p style="color:var(--rec);font-size:0.8rem;margin:0 2px 10px">${escHtml(state.finishedError)}${state.finished.length ? ' · showing last known list' : ''}</p>`
+      : state.finishedLoading ? `<p style="color:var(--muted);font-size:0.8rem;margin:0 2px 10px">Refreshing…</p>` : '';
+    const empty = (!html && !state.finishedLoading && !state.finishedError)
+      ? `<p style="color:var(--muted);text-align:center;margin-top:32px;">No recordings yet.</p>` : '';
+    main.innerHTML = `<div style="font-size:0.8rem;color:var(--muted);margin:0 2px 6px">Recordings (${done.length})</div>` + note + html + empty;
   } else if (state.tab === 'search') {
     if (!document.getElementById('searchInput')) {
       main.innerHTML = `
@@ -1439,9 +1550,10 @@ function saveSettings() {
 }
 function setTab(t) {
   state.tab = t;
-  ['tabGuide', 'tabSched', 'tabSearch'].forEach(id => document.getElementById(id).classList.remove('active'));
-  document.getElementById(t === 'guide' ? 'tabGuide' : t === 'scheduled' ? 'tabSched' : 'tabSearch').classList.add('active');
-  render();
+  const ids = { guide: 'tabGuide', scheduled: 'tabSched', recordings: 'tabRecs', search: 'tabSearch' };
+  Object.values(ids).forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById(ids[t]).classList.add('active');
+  if (t === 'recordings') loadFinished(); else render();
 }
 function setGuideMode(m) {
   state.guideMode = m;
@@ -1484,6 +1596,8 @@ document.getElementById('mainView').addEventListener('click', (e) => {
     removeRecurringRule(el.dataset.ruleId);
   } else if (action === 'edit-rule') {
     openRuleEditor(el.dataset.ruleId);
+  } else if (action === 'rec-info') {
+    openRecInfo(el.dataset.recId);
   }
 });
 
