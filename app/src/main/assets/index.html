@@ -852,6 +852,19 @@ function ruleInfo(r) {
   };
 }
 
+// The series link (if any) that covers this programme: same title, and same channel
+// unless the link is an all-channels one.
+function findRuleForProgram(prog) {
+  if (!prog) return null;
+  const norm = x => String(x || '').trim().toLowerCase();
+  return state.recurring.find(r => {
+    if (norm(r.name) !== norm(prog.name)) return false;
+    const rc = r.channelId ?? r.channel_id;
+    if (rc === undefined || rc === null || rc === '' || ruleInfo(r).type === 7) return true;
+    return String(rc) === String(prog.channelId);
+  }) || null;
+}
+
 function ruleSummary(r) {
   const i = ruleInfo(r);
   const parts = [];
@@ -863,7 +876,7 @@ function ruleSummary(r) {
 
 async function refreshRecurring() {
   const r = await apiCall({ method: 'recording.recurring.list' });
-  const list = r.recurrings || r.recordings || r.recurring;
+  const list = r.recurrings || r.recordings || r.recurring || (r.stat !== 'fail' ? [] : undefined);
   if (Array.isArray(list)) {
     state.recurring = list;
     localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
@@ -872,8 +885,9 @@ async function refreshRecurring() {
 
 async function refreshRecordings() {
   const r = await apiCall({ method: 'recording.list', filter: 'pending' });
-  if (Array.isArray(r.recordings)) {
-    state.recordings = r.recordings;
+  const list = r.recordings || (r.stat !== 'fail' ? [] : undefined);
+  if (Array.isArray(list)) {
+    state.recordings = list;
     localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
   }
 }
@@ -956,14 +970,25 @@ async function saveRule() {
 
 async function removeRecurringRule(ruleId) {
   try {
-    if (state.connected) await apiCall({ method: 'recording.recurring.delete', recurring_id: ruleId });
-    state.recurring = state.recurring.filter(x => String(x.id) !== String(ruleId));
+    if (state.connected) {
+      const res = await apiCall({ method: 'recording.recurring.delete', recurring_id: ruleId });
+      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to remove the series link');
+      // Trust the server, not the request: reload and confirm the link is really gone.
+      await refreshRecurring();
+      if (state.recurring.some(x => String(x.id) === String(ruleId))) {
+        throw new Error('NextPVR did not remove the series link');
+      }
+      try { await refreshRecordings(); } catch (e) { /* upcoming list refreshes on next sync */ }
+    } else {
+      state.recurring = state.recurring.filter(x => String(x.id) !== String(ruleId));
+      localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+    }
     state.lastError = '';
-    localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
   } catch (err) {
     console.error('Remove series link failed:', err);
     state.lastError = err?.message || 'Remove series link failed';
   }
+  closeSheet('detailBackdrop');
   render();
 }
 
@@ -1288,6 +1313,7 @@ function render() {
 function openDetail(prog, ch) {
   if (!prog || !prog.id) return;
   const sched = isScheduled(prog.id);
+  const rule = findRuleForProgram(prog);
   const content = document.getElementById('detailContent');
   content.innerHTML = `
     <h3>${escHtml(prog.name)}</h3>
@@ -1297,9 +1323,13 @@ function openDetail(prog, ch) {
       <button class="btn-rec" data-action="detail-rec" data-ch-id="${escHtml(ch?.id ?? prog.channelId)}" data-prog-id="${escHtml(prog.id)}">
         ${sched ? 'Cancel Recording' : '⏺ Record Episode'}
       </button>
+      ${rule ? `
+      <button class="btn-sec" style="color:var(--rec)" data-action="detail-series-cancel" data-rule-id="${escHtml(rule.id)}">
+        🔁 Cancel Series Link
+      </button>` : `
       <button class="btn-sec" data-action="detail-series" data-ch-id="${escHtml(ch?.id ?? prog.channelId)}" data-prog-id="${escHtml(prog.id)}">
         🔁 Record Series
-      </button>
+      </button>`}
     </div>`;
   document.getElementById('detailBackdrop').classList.add('open');
 }
@@ -1370,6 +1400,7 @@ document.getElementById('mainView').addEventListener('click', (e) => {
 document.getElementById('detailContent').addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
+  if (el.dataset.action === 'detail-series-cancel') { removeRecurringRule(el.dataset.ruleId); return; }
   const prog = findProgram(el.dataset.chId, el.dataset.progId);
   if (el.dataset.action === 'detail-rec') toggleRecord(prog, false);
   else if (el.dataset.action === 'detail-series') toggleRecord(prog, true);
