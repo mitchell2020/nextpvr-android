@@ -478,8 +478,8 @@
     <h3>NextPVR Server</h3>
     <div class="sub">Connects directly to your NextPVR server on the network</div>
     <div class="field">
-      <label>Server IP address (e.g. 192.168.1.50 or 192.168.1.50:8866)</label>
-      <input id="cfgServer" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.50:8866" />
+      <label>Server IP address (default 192.168.0.218, port 8866 if omitted)</label>
+      <input id="cfgServer" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.0.218:8866" />
     </div>
     <div class="field">
       <label>NextPVR PIN (Default: 123456)</label>
@@ -654,16 +654,43 @@ function seedFallbackData() {
   });
 }
 
-async function apiCall(params) {
+const NO_RELOGIN = /^session\./;
+const AUTH_FAIL = /session|sid|login|auth|permission|denied/i;
+
+async function apiCall(params, retried = false) {
   const qs = new URLSearchParams({ ...params, format: 'json' });
   if (state.sid) qs.set('sid', state.sid);
   const res = await fetch(`/service?${qs.toString()}`);
+  const canRetry = !retried && !NO_RELOGIN.test(String(params.method));
   if (!res.ok) {
     let m = '';
     try { m = (await res.json()).msg || ''; } catch (e) {}
+    if (canRetry && (res.status === 401 || res.status === 403)) {
+      await login();                       // session expired: sign in again, retry once
+      return apiCall(params, true);
+    }
     throw new Error(m || `HTTP ${res.status}`);
   }
-  return res.json();
+  const data = await res.json();
+  if (canRetry && data && data.stat === 'fail' && AUTH_FAIL.test(data.msg || '')) {
+    await login();
+    return apiCall(params, true);
+  }
+  return data;
+}
+
+// Changes (record / cancel / series links) must reach the server. If the last sync failed,
+// try to reconnect first; if that fails, say so instead of silently editing a local copy.
+async function ensureConnected() {
+  if (state.connected && state.sid) return;
+  await syncAll();   // reconnect and reload everything from the server
+  if (!state.connected) {
+    throw new Error(`Not connected to NextPVR (${state.lastError || 'unreachable'}). Check the server IP in Setup.`);
+  }
+}
+
+function replyHint(res) {
+  try { return ` (server reply: ${JSON.stringify(res).slice(0, 140)})`; } catch (e) { return ''; }
 }
 
 async function login() {
@@ -750,69 +777,49 @@ function isScheduled(eventId) {
 async function toggleRecord(event, recurring = false) {
   if (!event || !event.id) return;
   try {
+    await ensureConnected();
     const existing = findScheduled(event.id);
     if (existing && !recurring) {
-      if (state.connected) {
-        const res = await apiCall({ method: 'recording.delete', recording_id: existing.id });
-        if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
-        // Trust the server, not the request: reload and confirm it is really gone.
-        await refreshRecordings();
-        if (findScheduled(event.id)) throw new Error('NextPVR did not cancel the recording');
-      } else {
-        state.recordings = state.recordings.filter(r => String(r.id) !== String(existing.id));
-      }
+      const res = await apiCall({ method: 'recording.delete', recording_id: existing.id });
+      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
+      // Trust the server, not the request: reload and confirm it is really gone.
+      await refreshRecordings();
+      if (findScheduled(event.id)) throw new Error('NextPVR did not cancel the recording' + replyHint(res));
     } else if (recurring) {
-      if (state.connected) {
-        const before = state.recurring.map(r => String(r.id));
-        const res = await apiCall({
-          method: 'recording.recurring.save',
-          recurring_id: 0,
-          event_id: event.id,
-          recurring_type: 2,           // all episodes (editable afterwards in Series Link)
-          only_new: 'false',
-          keep: 0,
-          pre_padding: 2,
-          post_padding: 5,
-          day_mask: 'SAT:SUN:MON:TUE:WED:THU:FRI:',
-          directory_id: 'Default'
-        });
-        if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused the series link');
-        // Trust the server, not the request: reload and confirm the link really exists.
-        await refreshRecurring();
-        const created = state.recurring.some(r => !before.includes(String(r.id)) || r.name === event.name);
-        if (!created) throw new Error('NextPVR did not create the series link');
-        try { await refreshRecordings(); } catch (e) { /* upcoming list refreshes on next sync */ }
-      } else {
-        state.recurring.push({ id: Date.now(), name: event.name, channelId: event.channelId });
-        localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
-      }
-    } else if (!existing) {
-      if (state.connected) {
-        const before = state.recordings.length;
-        const res = await apiCall({
-          method: 'recording.save',
-          event_id: event.id,
-          pre_padding: 2,
-          post_padding: 5
-        });
-        if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save recording failed');
-        // Reload from the server so we hold its real recording ids (needed to cancel later).
-        await refreshRecordings();
-        if (!findScheduled(event.id) && state.recordings.length <= before) {
-          throw new Error('NextPVR did not schedule the recording');
-        }
-      } else {
-        state.recordings.push({
-          id: Date.now(),
-          epgEventId: event.id,
-          name: event.name,
-          channelId: event.channelId,
-          startTime: event.start
-        });
+      const before = state.recurring.map(r => String(r.id));
+      const res = await apiCall({
+        method: 'recording.recurring.save',
+        recurring_id: 0,
+        event_id: event.id,
+        recurring_type: 2,           // all episodes (editable afterwards in Series Link)
+        only_new: 'false',
+        keep: 0,
+        pre_padding: 2,
+        post_padding: 5,
+        day_mask: 'SAT:SUN:MON:TUE:WED:THU:FRI:',
+        directory_id: 'Default'
+      });
+      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused the series link');
+      await refreshRecurring();
+      const created = state.recurring.some(r => !before.includes(String(r.id)) || r.name === event.name);
+      if (!created) throw new Error('NextPVR did not create the series link' + replyHint(res));
+      try { await refreshRecordings(); } catch (e) { /* upcoming list refreshes on next sync */ }
+    } else {
+      const before = state.recordings.length;
+      const res = await apiCall({
+        method: 'recording.save',
+        event_id: event.id,
+        pre_padding: 2,
+        post_padding: 5
+      });
+      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save recording failed');
+      // Reload from the server so we hold its real recording ids (needed to cancel later).
+      await refreshRecordings();
+      if (!findScheduled(event.id) && state.recordings.length <= before) {
+        throw new Error('NextPVR did not schedule the recording' + replyHint(res));
       }
     }
     state.lastError = '';
-    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
   } catch (err) {
     console.error('Recording update failed:', err);
     state.lastError = err?.message || 'Recording update failed';
@@ -823,16 +830,12 @@ async function toggleRecord(event, recurring = false) {
 
 async function cancelRecordingById(recId) {
   try {
-    if (state.connected) {
-      const res = await apiCall({ method: 'recording.delete', recording_id: recId });
-      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
-      await refreshRecordings();
-      if (state.recordings.some(r => String(r.id) === String(recId))) {
-        throw new Error('NextPVR did not cancel the recording');
-      }
-    } else {
-      state.recordings = state.recordings.filter(r => String(r.id) !== String(recId));
-      localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
+    await ensureConnected();
+    const res = await apiCall({ method: 'recording.delete', recording_id: recId });
+    if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
+    await refreshRecordings();
+    if (state.recordings.some(r => String(r.id) === String(recId))) {
+      throw new Error('NextPVR did not cancel the recording' + replyHint(res));
     }
     state.lastError = '';
   } catch (err) {
@@ -965,25 +968,18 @@ async function saveRule() {
   const type = val('ruleType'), keep = val('ruleKeep'), pre = val('rulePre'), post = val('rulePost');
   const info = ruleInfo(rule);
   try {
-    if (state.connected) {
-      const params = { method: 'recording.recurring.save', recurring_id: rule.id, event_id: 0 };
-      const t = type !== '' ? Number(type) : info.type;
-      if (t !== undefined) { params.recurring_type = t; params.only_new = t === 1 ? 'true' : 'false'; }
-      if (keep !== '') params.keep = keep;
-      if (pre !== '') params.pre_padding = pre;
-      if (post !== '') params.post_padding = post;
-      params.directory_id = info.dir || 'Default';
-      if (info.dayMask) params.day_mask = info.dayMask;
-      const res = await apiCall(params);
-      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save series link failed');
-      await refreshRecurring();
-    } else {
-      if (type !== '') rule.recurringType = Number(type);
-      if (keep !== '') rule.keep = Number(keep);
-      if (pre !== '') rule.prePadding = Number(pre);
-      if (post !== '') rule.postPadding = Number(post);
-      localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
-    }
+    await ensureConnected();
+    const params = { method: 'recording.recurring.save', recurring_id: rule.id, event_id: 0 };
+    const t = type !== '' ? Number(type) : info.type;
+    if (t !== undefined) { params.recurring_type = t; params.only_new = t === 1 ? 'true' : 'false'; }
+    if (keep !== '') params.keep = keep;
+    if (pre !== '') params.pre_padding = pre;
+    if (post !== '') params.post_padding = post;
+    params.directory_id = info.dir || 'Default';
+    if (info.dayMask) params.day_mask = info.dayMask;
+    const res = await apiCall(params);
+    if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save series link failed');
+    await refreshRecurring();
     state.lastError = '';
   } catch (err) {
     console.error('Save series link failed:', err);
@@ -995,19 +991,15 @@ async function saveRule() {
 
 async function removeRecurringRule(ruleId) {
   try {
-    if (state.connected) {
-      const res = await apiCall({ method: 'recording.recurring.delete', recurring_id: ruleId });
-      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to remove the series link');
-      // Trust the server, not the request: reload and confirm the link is really gone.
-      await refreshRecurring();
-      if (state.recurring.some(x => String(x.id) === String(ruleId))) {
-        throw new Error('NextPVR did not remove the series link');
-      }
-      try { await refreshRecordings(); } catch (e) { /* upcoming list refreshes on next sync */ }
-    } else {
-      state.recurring = state.recurring.filter(x => String(x.id) !== String(ruleId));
-      localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+    await ensureConnected();
+    const res = await apiCall({ method: 'recording.recurring.delete', recurring_id: ruleId });
+    if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to remove the series link');
+    // Trust the server, not the request: reload and confirm the link is really gone.
+    await refreshRecurring();
+    if (state.recurring.some(x => String(x.id) === String(ruleId))) {
+      throw new Error('NextPVR did not remove the series link' + replyHint(res));
     }
+    try { await refreshRecordings(); } catch (e) { /* upcoming list refreshes on next sync */ }
     state.lastError = '';
   } catch (err) {
     console.error('Remove series link failed:', err);

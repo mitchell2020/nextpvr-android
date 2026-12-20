@@ -3,7 +3,7 @@
 Your NextPVR PWA wrapped in a native Android app that talks to the server directly by IP.
 
 ## Build (Android Studio)
-1. Open this folder in Android Studio (Koala or newer) and let Gradle sync.
+1. Open this folder in Android Studio (latest) and let Gradle sync.
 2. Run on a device/emulator, or Build > Build APK(s). Release APK ends up in app/build/outputs/apk/release/.
 
 ## Build (no Android Studio)
@@ -11,7 +11,7 @@ Push this folder to a GitHub repo. The included workflow (.github/workflows/buil
 builds the APK; download it from the Actions run's "Artifacts".
 
 ## First run
-Setup dialog opens automatically: enter the server IP (e.g. 192.168.1.50 or 192.168.1.50:8866;
+Server defaults to 192.168.0.218 (change it in Setup if yours differs; enter e.g. 192.168.0.218 or 192.168.0.218:8866;
 port defaults to 8866) and your NextPVR PIN, then Save & Sync. Use http://... or https://... to be explicit.
 
 ## How it works

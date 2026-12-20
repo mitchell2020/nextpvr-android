@@ -1,13 +1,17 @@
 package com.nextpvr.guide
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -25,12 +29,13 @@ import java.net.URL
  * intercepted here and forwarded natively to  http://<server-ip>:<port>/service?...
  * so there are no CORS or mixed-content problems and plain-HTTP LAN servers just work.
  */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
 
     companion object {
         const val HOST = "appassets.androidplatform.net"
         const val DEFAULT_PORT = 8866
         const val PREF_SERVER = "server"
+        const val DEFAULT_SERVER = "192.168.0.218"
     }
 
     private lateinit var web: WebView
@@ -43,7 +48,38 @@ class MainActivity : Activity() {
 
         web = WebView(this)
         web.setBackgroundColor(Color.parseColor("#0f1115"))
-        setContentView(web)
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.parseColor("#0f1115"))
+        root.addView(
+            web,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(root)
+
+        // Android 15+/targetSdk 35+ draws edge-to-edge: keep the page clear of system bars,
+        // display cutouts and the on-screen keyboard.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val b = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        // Close an open bottom sheet first; otherwise leave the app.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web.evaluateJavascript(
+                    "(function(){var o=document.querySelector('.backdrop.open');" +
+                        "if(o){o.classList.remove('open');return true;}return false;})()"
+                ) { result -> if (result != "true") finish() }
+            }
+        })
 
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
@@ -77,7 +113,7 @@ class MainActivity : Activity() {
 
     /** Returns e.g. "http://192.168.1.50:8866", or null when nothing is configured. */
     private fun baseUrl(): String? {
-        var s = prefs.getString(PREF_SERVER, "")?.trim().orEmpty()
+        var s = prefs.getString(PREF_SERVER, DEFAULT_SERVER)?.trim().orEmpty()
         if (s.isEmpty()) return null
         if (!s.contains("://")) s = "http://$s"
         s = s.trimEnd('/')
@@ -127,25 +163,11 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface
-        fun getServer(): String = prefs.getString(PREF_SERVER, "") ?: ""
+        fun getServer(): String = prefs.getString(PREF_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
 
         @JavascriptInterface
         fun setServer(value: String) {
             prefs.edit().putString(PREF_SERVER, value.trim()).apply()
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        // Close an open bottom sheet first; otherwise leave the app.
-        web.evaluateJavascript(
-            "(function(){var o=document.querySelector('.backdrop.open');" +
-                "if(o){o.classList.remove('open');return true;}return false;})()"
-        ) { result ->
-            if (result != "true") {
-                @Suppress("DEPRECATION")
-                super.onBackPressed()
-            }
         }
     }
 }
