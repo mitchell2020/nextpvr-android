@@ -723,7 +723,8 @@ async function syncAll() {
     state.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     state.lastError = '';
     localStorage.setItem('npvr_channels', JSON.stringify(state.channels));
-    localStorage.setItem('npvr_listings', JSON.stringify(state.listings));
+    try { localStorage.setItem('npvr_listings', JSON.stringify(state.listings)); }
+    catch (e) { localStorage.removeItem('npvr_listings'); /* guide too large to cache offline */ }
     localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
     localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
     localStorage.setItem('npvr_last_sync', state.lastSync);
@@ -1065,11 +1066,64 @@ function updateTimelineDayIndicator(dayOffset) {
   });
 }
 
+let tlEndUnix = 0;
+let tlWinKey = '';
+let tlSched = new Set();
+let tlObserver = null;
+const tlVisible = new Set();
+
+// Draws the programme blocks for ONE channel row for the current time window.
+function renderTrack(track) {
+  const chId = track.dataset.chId;
+  const progs = (state.listings[chId] || []).filter(p => p.end > tlWinStart && p.start < tlWinEnd);
+  track.innerHTML = progs.map(p => {
+    const clampedStart = Math.max(p.start, tlOrigin);
+    const clampedEnd = Math.min(p.end, tlEndUnix);
+    const left = Math.round(((clampedStart - tlOrigin) / 60) * PX_PER_MIN);
+    const width = Math.max(28, Math.round(((clampedEnd - clampedStart) / 60) * PX_PER_MIN) - 2);
+    const sched = tlSched.has(String(p.id)) ? 'scheduled' : '';
+    return `
+      <div class="tl-block ${sched}" style="left:${left}px; width:${width}px;"
+        data-action="detail" data-ch-id="${escHtml(chId)}" data-prog-id="${escHtml(p.id)}">
+        <div class="tl-b-title">${sched ? '🔴 ' : ''}${escHtml(p.name)}</div>
+        <div class="tl-b-time">${fmtTime(p.start)}–${fmtTime(p.end)}</div>
+      </div>`;
+  }).join('');
+  track.dataset.win = tlWinKey;
+}
+
+// Rows are only filled while they are on (or just off) screen; the rest are filled
+// when they scroll into view. This keeps each scroll step cheap with hundreds of channels.
+function setupTimelineObserver() {
+  if (tlObserver) tlObserver.disconnect();
+  tlObserver = null;
+  tlVisible.clear();
+  if (!('IntersectionObserver' in window)) return;
+  tlObserver = new IntersectionObserver(entries => {
+    for (const e of entries) {
+      const track = e.target.querySelector('.tl-track');
+      if (!track) continue;
+      if (e.isIntersecting) {
+        tlVisible.add(track);
+        if (track.dataset.win !== tlWinKey) renderTrack(track);
+      } else {
+        tlVisible.delete(track);
+      }
+    }
+  }, { root: document.getElementById('mainView'), rootMargin: '300px 0px' });
+  document.querySelectorAll('.tl-row').forEach(r => tlObserver.observe(r));
+}
+
 function renderTimelineWindow(centerUnix) {
   const day0 = getDayStartUnix(0);
-  const tlEnd = day0 + 7 * 86400;
+  tlEndUnix = day0 + 7 * 86400;
   tlWinStart = Math.max(tlOrigin, centerUnix - 10 * 3600);
-  tlWinEnd = Math.min(tlEnd, centerUnix + 20 * 3600);
+  tlWinEnd = Math.min(tlEndUnix, centerUnix + 20 * 3600);
+  tlWinKey = `${tlWinStart}:${tlWinEnd}`;
+
+  // One lookup set instead of scanning every recording for every programme.
+  tlSched = new Set();
+  state.recordings.forEach(r => { tlSched.add(String(r.epgEventId)); tlSched.add(String(r.id)); });
 
   const ticksEl = document.getElementById('tlTicks');
   if (ticksEl) {
@@ -1086,23 +1140,14 @@ function renderTimelineWindow(centerUnix) {
     ticksEl.innerHTML = ticksHtml;
   }
 
-  document.querySelectorAll('.tl-track[data-ch-id]').forEach(track => {
-    const chId = track.dataset.chId;
-    const progs = (state.listings[chId] || []).filter(p => p.end > tlWinStart && p.start < tlWinEnd);
-    track.innerHTML = progs.map(p => {
-      const clampedStart = Math.max(p.start, tlOrigin);
-      const clampedEnd = Math.min(p.end, tlEnd);
-      const left = Math.round(((clampedStart - tlOrigin) / 60) * PX_PER_MIN);
-      const width = Math.max(28, Math.round(((clampedEnd - clampedStart) / 60) * PX_PER_MIN) - 2);
-      const sched = isScheduled(p.id) ? 'scheduled' : '';
-      return `
-        <div class="tl-block ${sched}" style="left:${left}px; width:${width}px;"
-          data-action="detail" data-ch-id="${escHtml(chId)}" data-prog-id="${escHtml(p.id)}">
-          <div class="tl-b-title">${sched ? '🔴 ' : ''}${escHtml(p.name)}</div>
-          <div class="tl-b-time">${fmtTime(p.start)}–${fmtTime(p.end)}</div>
-        </div>`;
-    }).join('');
-  });
+  const tracks = document.querySelectorAll('.tl-track[data-ch-id]');
+  if (!tlObserver) {
+    tracks.forEach(renderTrack);            // no IntersectionObserver: fill everything
+  } else if (tlVisible.size) {
+    tlVisible.forEach(renderTrack);         // refill rows currently near the viewport
+  } else {
+    for (let i = 0; i < Math.min(14, tracks.length); i++) renderTrack(tracks[i]);  // first paint
+  }
 }
 
 function renderTimeline() {
@@ -1233,6 +1278,7 @@ function render() {
     main.innerHTML = renderTimeline();
     const scroller = document.getElementById('tlScroll');
     if (scroller) {
+      setupTimelineObserver();
       const day0 = getDayStartUnix(0);
       const initialLeft = getTimelineScrollLeft(state.tlDayOffset);
       scroller.scrollLeft = initialLeft;
