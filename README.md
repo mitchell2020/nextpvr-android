@@ -1,5 +1,7 @@
 # NextPVR Guide (NextPVRApp)
 
+> **✨ Note:** This app is **vibe coded**—built iteratively with AI assistance and a focus on getting a clean, working experience quickly.
+
 A lightweight, modern Android companion application for **NextPVR**, providing a streamlined TV guide and interface wrapped in a native Android shell.
 
 ![Android](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
