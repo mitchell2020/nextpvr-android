@@ -739,6 +739,10 @@ async function syncAll() {
   render();
 }
 
+function findScheduled(eventId) {
+  return state.recordings.find(r => String(r.epgEventId) === String(eventId) || String(r.id) === String(eventId));
+}
+
 function isScheduled(eventId) {
   return state.recordings.some(r => String(r.epgEventId) === String(eventId) || String(r.id) === String(eventId));
 }
@@ -746,10 +750,17 @@ function isScheduled(eventId) {
 async function toggleRecord(event, recurring = false) {
   if (!event || !event.id) return;
   try {
-    const existing = state.recordings.find(r => String(r.epgEventId) === String(event.id) || String(r.id) === String(event.id));
+    const existing = findScheduled(event.id);
     if (existing && !recurring) {
-      if (state.connected) await apiCall({ method: 'recording.delete', recording_id: existing.id });
-      state.recordings = state.recordings.filter(r => String(r.id) !== String(existing.id));
+      if (state.connected) {
+        const res = await apiCall({ method: 'recording.delete', recording_id: existing.id });
+        if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
+        // Trust the server, not the request: reload and confirm it is really gone.
+        await refreshRecordings();
+        if (findScheduled(event.id)) throw new Error('NextPVR did not cancel the recording');
+      } else {
+        state.recordings = state.recordings.filter(r => String(r.id) !== String(existing.id));
+      }
     } else if (recurring) {
       if (state.connected) {
         const before = state.recurring.map(r => String(r.id));
@@ -776,8 +787,8 @@ async function toggleRecord(event, recurring = false) {
         localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
       }
     } else if (!existing) {
-      let recId = Date.now();
       if (state.connected) {
+        const before = state.recordings.length;
         const res = await apiCall({
           method: 'recording.save',
           event_id: event.id,
@@ -785,15 +796,20 @@ async function toggleRecord(event, recurring = false) {
           post_padding: 5
         });
         if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save recording failed');
-        if (res.recording?.id) recId = res.recording.id;
+        // Reload from the server so we hold its real recording ids (needed to cancel later).
+        await refreshRecordings();
+        if (!findScheduled(event.id) && state.recordings.length <= before) {
+          throw new Error('NextPVR did not schedule the recording');
+        }
+      } else {
+        state.recordings.push({
+          id: Date.now(),
+          epgEventId: event.id,
+          name: event.name,
+          channelId: event.channelId,
+          startTime: event.start
+        });
       }
-      state.recordings.push({
-        id: recId,
-        epgEventId: event.id,
-        name: event.name,
-        channelId: event.channelId,
-        startTime: event.start
-      });
     }
     state.lastError = '';
     localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
@@ -807,10 +823,18 @@ async function toggleRecord(event, recurring = false) {
 
 async function cancelRecordingById(recId) {
   try {
-    if (state.connected) await apiCall({ method: 'recording.delete', recording_id: recId });
-    state.recordings = state.recordings.filter(r => String(r.id) !== String(recId));
+    if (state.connected) {
+      const res = await apiCall({ method: 'recording.delete', recording_id: recId });
+      if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
+      await refreshRecordings();
+      if (state.recordings.some(r => String(r.id) === String(recId))) {
+        throw new Error('NextPVR did not cancel the recording');
+      }
+    } else {
+      state.recordings = state.recordings.filter(r => String(r.id) !== String(recId));
+      localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
+    }
     state.lastError = '';
-    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
   } catch (err) {
     console.error('Cancel recording failed:', err);
     state.lastError = err?.message || 'Cancel failed';
@@ -1146,7 +1170,9 @@ function renderTimelineWindow(centerUnix) {
   } else if (tlVisible.size) {
     tlVisible.forEach(renderTrack);         // refill rows currently near the viewport
   } else {
-    for (let i = 0; i < Math.min(14, tracks.length); i++) renderTrack(tracks[i]);  // first paint
+    const m = document.getElementById('mainView');
+    const from = Math.max(0, Math.floor(m.scrollTop / 58) - 2);
+    for (let i = from; i < Math.min(from + 16, tracks.length); i++) renderTrack(tracks[i]);  // first paint
   }
 }
 
@@ -1219,7 +1245,29 @@ function renderSearchResults() {
     </div>`).join('');
 }
 
-function render() {
+let lastViewKey = '';
+let renderKeep = null;
+
+// Redraws the current view. By default it keeps your scroll position (so recording or
+// cancelling something doesn't throw you back to "now"); pass { resetScroll: true } for
+// deliberate navigation such as the Now / 20:00 / +24h buttons.
+function render(opts = {}) {
+  const main = document.getElementById('mainView');
+  const key = `${state.tab}|${state.guideMode}|${state.schedSub}|${state.group}`;
+  const same = !opts.resetScroll && key === lastViewKey;
+  const oldScroller = document.getElementById('tlScroll');
+  renderKeep = same ? {
+    top: main.scrollTop,
+    // remember the TIME at the left edge, not the pixel offset (the origin moves on every redraw)
+    viewStart: oldScroller ? tlOrigin + (oldScroller.scrollLeft / PX_PER_MIN) * 60 : null
+  } : null;
+  renderView();
+  lastViewKey = key;
+  if (renderKeep) main.scrollTop = renderKeep.top;
+  renderKeep = null;
+}
+
+function renderView() {
   document.getElementById('schedCount').textContent = state.recordings.length;
   const statusLabel = state.connected
     ? 'Live'
@@ -1280,8 +1328,12 @@ function render() {
     if (scroller) {
       setupTimelineObserver();
       const day0 = getDayStartUnix(0);
-      const initialLeft = getTimelineScrollLeft(state.tlDayOffset);
+      const keepTime = renderKeep && renderKeep.viewStart !== null;
+      const initialLeft = keepTime
+        ? Math.max(0, Math.round(((renderKeep.viewStart - tlOrigin) / 60) * PX_PER_MIN))
+        : getTimelineScrollLeft(state.tlDayOffset);
       scroller.scrollLeft = initialLeft;
+      if (renderKeep) main.scrollTop = renderKeep.top;
       renderTimelineWindow(tlOrigin + Math.round((initialLeft / PX_PER_MIN) * 60));
 
       let scrollRaf = 0;
@@ -1411,7 +1463,7 @@ function setTimePreset(p) {
   document.getElementById('jumpNow').classList.toggle('active', p === 'now');
   document.getElementById('jump20').classList.toggle('active', p === '2000');
   document.getElementById('jump24').classList.toggle('active', p === '+24h');
-  render();
+  render({ resetScroll: true });
 }
 function setGroup(g, el) {
   state.group = g;
