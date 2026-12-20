@@ -749,32 +749,50 @@ async function toggleRecord(event, recurring = false) {
     if (existing && !recurring) {
       if (state.connected) await apiCall({ method: 'recording.delete', recording_id: existing.id });
       state.recordings = state.recordings.filter(r => String(r.id) !== String(existing.id));
-    } else if (!existing || recurring) {
+    } else if (recurring) {
+      if (state.connected) {
+        const before = state.recurring.map(r => String(r.id));
+        const res = await apiCall({
+          method: 'recording.recurring.save',
+          recurring_id: 0,
+          event_id: event.id,
+          recurring_type: 2,           // all episodes (editable afterwards in Series Link)
+          only_new: 'false',
+          keep: 0,
+          pre_padding: 2,
+          post_padding: 5,
+          day_mask: 'SAT:SUN:MON:TUE:WED:THU:FRI:',
+          directory_id: 'Default'
+        });
+        if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused the series link');
+        // Trust the server, not the request: reload and confirm the link really exists.
+        await refreshRecurring();
+        const created = state.recurring.some(r => !before.includes(String(r.id)) || r.name === event.name);
+        if (!created) throw new Error('NextPVR did not create the series link');
+        try { await refreshRecordings(); } catch (e) { /* upcoming list refreshes on next sync */ }
+      } else {
+        state.recurring.push({ id: Date.now(), name: event.name, channelId: event.channelId });
+        localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+      }
+    } else if (!existing) {
       let recId = Date.now();
       if (state.connected) {
         const res = await apiCall({
           method: 'recording.save',
           event_id: event.id,
-          recurring: recurring ? 'true' : 'false',
           pre_padding: 2,
           post_padding: 5
         });
         if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'Save recording failed');
         if (res.recording?.id) recId = res.recording.id;
       }
-      if (recurring) {
-        state.recurring.push({ id: recId, name: event.name, channelId: event.channelId });
-        localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
-        if (state.connected) { try { await refreshRecurring(); } catch (e) { /* keep local entry */ } }
-      } else {
-        state.recordings.push({
-          id: recId,
-          epgEventId: event.id,
-          name: event.name,
-          channelId: event.channelId,
-          startTime: event.start
-        });
-      }
+      state.recordings.push({
+        id: recId,
+        epgEventId: event.id,
+        name: event.name,
+        channelId: event.channelId,
+        startTime: event.start
+      });
     }
     state.lastError = '';
     localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
@@ -849,6 +867,14 @@ async function refreshRecurring() {
   if (Array.isArray(list)) {
     state.recurring = list;
     localStorage.setItem('npvr_recurring', JSON.stringify(state.recurring));
+  }
+}
+
+async function refreshRecordings() {
+  const r = await apiCall({ method: 'recording.list', filter: 'pending' });
+  if (Array.isArray(r.recordings)) {
+    state.recordings = r.recordings;
+    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
   }
 }
 
