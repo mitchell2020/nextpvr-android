@@ -976,9 +976,46 @@ function openRecInfo(recId) {
     ${status && !/^ready$/i.test(status) ? `<div class="sub" style="color:${/fail/i.test(status) ? 'var(--rec)' : 'var(--accent)'}">${escHtml(status)}</div>` : ''}
     <p>${escHtml(desc || 'No description available.')}</p>
     <div class="btn-row">
+      ${/^recording/i.test(status) ? '' : `<button class="btn-sec" style="color:var(--rec)" data-id="${escHtml(r.id)}" onclick="confirmDeleteRec(this.dataset.id)">🗑 Delete</button>`}
       <button class="btn-sec" onclick="closeSheet('detailBackdrop')">Close</button>
     </div>`;
   document.getElementById('detailBackdrop').classList.add('open');
+}
+
+// Deleting is permanent, so ask first. (Built into the page: native confirm() dialogs don't show in this app.)
+function confirmDeleteRec(recId) {
+  const r = state.finished.find(x => String(x.id) === String(recId));
+  if (!r) return;
+  const st = toUnix(r.startTime);
+  document.getElementById('detailContent').innerHTML = `
+    <h3>Delete recording?</h3>
+    <p><b>${escHtml(r.name || 'Recording')}</b>${r.subtitle ? ' – ' + escHtml(r.subtitle) : ''}${st ? ' (' + escHtml(fmtDateTime(st)) + ')' : ''}
+    will be permanently deleted from the NextPVR server, including the video file.</p>
+    <div class="btn-row">
+      <button class="btn-rec" id="delRecBtn" data-id="${escHtml(r.id)}" onclick="deleteFinished(this.dataset.id)">Delete permanently</button>
+      <button class="btn-sec" data-id="${escHtml(r.id)}" onclick="openRecInfo(this.dataset.id)">Keep</button>
+    </div>`;
+}
+
+async function deleteFinished(recId) {
+  const btn = document.getElementById('delRecBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Deleting…'; }
+  try {
+    await ensureConnected();
+    const res = await apiCall({ method: 'recording.delete', recording_id: recId });
+    if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to delete the recording');
+    // Trust the server, not the request: reload and confirm it is really gone.
+    await refreshFinished();
+    if (state.finished.some(x => String(x.id) === String(recId))) {
+      throw new Error('NextPVR did not delete the recording' + replyHint(res));
+    }
+    state.finishedError = '';
+  } catch (err) {
+    console.error('Delete recording failed:', err);
+    state.finishedError = err?.message || 'Delete failed';
+  }
+  closeSheet('detailBackdrop');
+  if (state.tab === 'recordings') render();
 }
 
 async function refreshRecordings() {
