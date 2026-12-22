@@ -1,3 +1,4 @@
+
 # NextPVR Guide (NextPVRApp)
 
 > **✨ Note:** This app is **vibe coded**—built iteratively with AI assistance and a focus on getting a clean, working experience quickly.
@@ -18,6 +19,8 @@ NextPVR Guide (`com.nextpvr.guide`) is designed as a hybrid Android application.
 - **Lightweight Native Shell:** Fast startup and minimal footprint powered by Kotlin.
 - **Automated CI/CD:** Pre-configured GitHub Actions workflows for building the APK and generating release keystores.
 - **Adaptive App Icon:** Includes adaptive mipmap icons (`ic_launcher`) and custom theming for modern Android versions.
+
+<img width="2388" height="1080" alt="Screenshot_20261221-161454_NextPVR Guide" src="https://github.com/user-attachments/assets/43573777-b17c-49e4-89bc-df1c9f9e8132" />
 
 ## 📂 Project Structure
 
