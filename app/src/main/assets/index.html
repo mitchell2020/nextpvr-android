@@ -836,10 +836,11 @@ async function toggleRecord(event, recurring = false) {
 }
 
 async function cancelRecordingById(recId) {
+  if (!recId) return;
   try {
     await ensureConnected();
     const res = await apiCall({ method: 'recording.delete', recording_id: recId });
-    if (res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
+    if (res && res.stat && res.stat !== 'ok') throw new Error(res.msg || 'NextPVR refused to cancel the recording');
     await refreshRecordings();
     if (state.recordings.some(r => String(r.id) === String(recId))) {
       throw new Error('NextPVR did not cancel the recording' + replyHint(res));
@@ -1020,11 +1021,14 @@ async function deleteFinished(recId) {
 
 async function refreshRecordings() {
   const r = await apiCall({ method: 'recording.list', filter: 'pending' });
-  const list = r.recordings || (r.stat !== 'fail' ? [] : undefined);
-  if (Array.isArray(list)) {
-    state.recordings = list;
-    localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
+  if (!r || (r.stat && r.stat !== 'ok')) {
+    throw new Error(r?.msg || 'NextPVR could not list upcoming recordings');
   }
+  if (!Array.isArray(r.recordings)) {
+    throw new Error('Unexpected reply from NextPVR when refreshing upcoming recordings' + replyHint(r));
+  }
+  state.recordings = r.recordings;
+  localStorage.setItem('npvr_recs', JSON.stringify(state.recordings));
 }
 
 function openRuleEditor(ruleId) {
@@ -1459,6 +1463,9 @@ function renderView() {
         <button class="${state.schedSub === 'pending' ? 'active' : ''}" onclick="state.schedSub='pending'; render();">Upcoming (${state.recordings.length})</button>
         <button class="${state.schedSub === 'recurring' ? 'active' : ''}" onclick="state.schedSub='recurring'; render();">Series Link (${state.recurring.length})</button>
       </div>`;
+    const errBanner = state.lastError
+      ? `<p style="color:var(--rec);font-size:0.8rem;margin:0 2px 10px">${escHtml(state.lastError)}</p>`
+      : '';
     if (state.schedSub === 'pending') {
       const sortedRecs = [...state.recordings].sort((a, b) => toUnix(a.startTime) - toUnix(b.startTime));
       const items = sortedRecs.length ? sortedRecs.map(r => {
@@ -1474,7 +1481,7 @@ function renderView() {
             <button class="icon-btn" style="color:var(--rec)" data-action="cancel-rec" data-rec-id="${escHtml(r.id)}">Cancel</button>
           </div>`;
       }).join('') : `<p style="color:var(--muted);text-align:center;margin-top:32px;">No upcoming recordings.</p>`;
-      main.innerHTML = subBar + items;
+      main.innerHTML = subBar + errBanner + items;
     } else {
       const rules = state.recurring.length ? state.recurring.map(rule => {
         const ch = findChannel(rule.channelId);
@@ -1628,6 +1635,9 @@ document.getElementById('mainView').addEventListener('click', (e) => {
   } else if (action === 'fav') {
     toggleFavorite(el.dataset.chId);
   } else if (action === 'cancel-rec') {
+    if (el.disabled) return;
+    el.disabled = true;
+    el.textContent = 'Cancelling…';
     cancelRecordingById(el.dataset.recId);
   } else if (action === 'remove-rule') {
     removeRecurringRule(el.dataset.ruleId);
