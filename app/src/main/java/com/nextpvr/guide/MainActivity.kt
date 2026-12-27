@@ -130,8 +130,8 @@ class MainActivity : ComponentActivity() {
         return try {
             val conn = target.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
-            conn.connectTimeout = 8000
-            conn.readTimeout = 60000
+            conn.connectTimeout = 5000
+            conn.readTimeout = 30000
             val code = conn.responseCode
             val stream: InputStream =
                 if (code in 200..399) conn.inputStream
@@ -152,7 +152,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun errorResponse(status: Int, message: String): WebResourceResponse {
-        val safe = message.replace("\\", "/").replace("\"", "'")
+        val safe = message
+            .replace("\\", "/")
+            .replace("\"", "'")
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .replace("\t", " ")
         val body = "{\"stat\":\"fail\",\"msg\":\"$safe\"}"
         return WebResourceResponse(
             "application/json", "UTF-8", status, "Error",
